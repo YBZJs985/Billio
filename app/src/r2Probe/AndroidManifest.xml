@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:name=".ProbeApplication" android:label="Billio R2 验收"
+        tools:replace="android:name,android:label">
+        <service android:name="com.google.android.accessibility.selecttospeak.SelectToSpeakService" tools:node="remove"/>
+        <receiver android:name=".core.data.subscriptions.SubscriptionReminderReceiver" tools:node="remove"/>
+    </application>
+</manifest>

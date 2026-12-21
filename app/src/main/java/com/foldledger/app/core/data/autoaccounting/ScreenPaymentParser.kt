@@ -1,0 +1,43 @@
+package com.foldledger.app.core.data.autoaccounting
+
+import java.time.ZoneId
+
+internal object ScreenPaymentParser {
+    fun parse(
+        source: PaymentSource,
+        fields: ReceiptFields,
+        log: ((PaymentStep, String) -> Unit)?,
+        visit: ReceiptVisit? = null,
+        sessionPrefix: String, now: Long, elapsed: Long
+    ): ParsedPaymentSignal? {
+        val session = visit?.nativeKey(sessionPrefix.toString())
+        val live = visit?.takeIf { !it.native && it.checkout }?.let { "$sessionPrefix:${it.attempt}" }
+        val strict = PaymentReceiptRules.match(
+            source, fields, now, ZoneId.systemDefault(),
+            nativeSession = session, liveSession = live,
+            requireNative = visit?.native == true,
+            merchantFlow = visit?.merchantFlow == true,
+            outgoing = visit?.outgoing,
+            transferResultAt = visit?.billFor?.let { now - (elapsed - it) },
+            trace = log
+        )
+        if (strict != null) {
+            val tokens = fields.visibleTokens
+            val transfer = strict.paymentKind() == PaymentKind.TRANSFER ||
+                tokens.any { it.startsWith("转账金额") || it.startsWith("转账给") }
+            return if (transfer) strict.copy(
+                ruleId = if (strict.paymentKind() == PaymentKind.TRANSFER) strict.ruleId else "screen-transfer-out-v1",
+                merchant = TransferRecipient.screen(tokens) ?: if (source == PaymentSource.WECHAT) "微信转账" else "支付宝转账"
+            ) else strict.copy(product = MerchantReceipts.product(tokens).takeIf { strict.paymentKind() == PaymentKind.MERCHANT })
+        }
+        val directSession = session ?: visit?.takeIf {
+            source == PaymentSource.ALIPAY && (it.checkout || it.verifiedReturn) &&
+                fields.visibleTokens.any { text -> text in setOf("转账成功", "转账完成", "转账已成功") }
+        }?.let { "$sessionPrefix:" + it.attempt }
+        return PaymentDirectRules.match(
+            source, fields, now, ZoneId.systemDefault(), directSession, visit?.outgoing,
+            allowMissingAmount = true, trace = log
+        )?.let { if (it.paymentKind() == PaymentKind.MERCHANT) it.copy(product = MerchantReceipts.product(fields.visibleTokens)) else it }
+    }
+
+}

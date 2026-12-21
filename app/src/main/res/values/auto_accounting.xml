@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auto_payment_service_name">Billio 自动记账</string>
+    <string name="auto_payment_service_description">仅从已启用的微信、支付宝和指定购物、出行、生活服务应用读取付款结果页的必要字段，识别付款、转账转出和发红包，并可配合通知使用权识别支付通知。在本机按逐笔确认、手动金额或完全无感方式记账。不读取聊天和支付密码，不点击或执行支付。</string>
+    <string name="payment_notice_service">Billio 支付通知识别</string>
+</resources>

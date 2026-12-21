@@ -1,0 +1,101 @@
+package com.foldledger.app.core.update
+
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.IOException
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
+class UpdateSourceTest {
+    private fun github(tag: String = "v0.1.97", file: String = "Billio.apk") = JSONObject("""
+        {"tag_name":"$tag","body":"改进","html_url":"https://github.com/a/b/releases/tag/$tag",
+        "assets":[{"name":"debug.apk"},{"name":"unsigned.apk"},
+        {"name":"$file","size":123,"browser_download_url":"https://github.com/a/b/releases/download/v/app.apk"}]}
+    """)
+    @Test fun preferBuild() {
+        val json = github("v0.1.97-b16")
+        assertEquals(16L, parseGithub(json, 15, "0.1.97")!!.versionCode)
+        assertNull(parseGithub(json, 16, "0.1.90"))
+        assertEquals(17L, parseGithub(github(file="Billio-v0.1.97-b17.apk"), 16, "0.1.97")!!.versionCode)
+        assertEquals(18L, parseGithub(github().put("body","versionCode: 18"), 17, "0.1.97")!!.versionCode)
+    }
+    @Test fun strictVersion() {
+        assertEquals("改进", parseGithub(github(), 99, "0.1.9")!!.notes)
+        assertNull(parseGithub(github(), 1, "0.1.97"))
+        assertNull(parseGithub(github(), 1, "0.2.0"))
+        assertNull(parseGithub(github().put("prerelease",true), 1, "0.1.3"))
+        assertThrows(IOException::class.java) { parseGithub(github("v0.1.99-beta"), 1, "0.1.97") }
+    }
+    @Test fun missingOrUnsafe() {
+        assertThrows(MissingApk::class.java) { parseGithub(github(file="notes.txt"), 1, "0.1.96") }
+        assertThrows(IOException::class.java) {
+            parseGithub(github().apply { getJSONArray("assets").getJSONObject(2)
+                .put("browser_download_url","http://github.com/file") }, 1, "0.1.96")
+        }
+    }
+    @Test fun betaResponse() {
+        val json = JSONObject("""{"ok":true,"hasUpdate":true,"versionCode":99,"versionName":"0.1.97",
+          "downloadUrl":"https://www.pgyer.com/file?sig=test","forceUpdate":true,"fileSizeBytes":123}""")
+        val info = parseProxy(json, 98)!!
+        assertEquals(UpdateChannel.BETA_PGYER,info.channel)
+        assertTrue(info.required)
+        assertEquals(123L,info.sizeBytes)
+        assertNull(parseProxy(json,99))
+        assertNull(parseProxy(json,100))
+        assertThrows(IOException::class.java) { parseProxy(json.put("downloadUrl","http://example.com"),98) }
+        assertNull(parseProxy(json.put("hasUpdate",false),98))
+        assertThrows(IOException::class.java) { parseProxy(json.put("ok",false),98) }
+    }
+    @Test fun exactlyTen() {
+        val taps = LogoTaps()
+        repeat(9) { assertFalse(taps.tap(it.toLong())) }
+        repeat(9) { assertFalse(taps.tap(2010L + it)) }
+        assertTrue(taps.tap(4018))
+        assertFalse(taps.tap(4019))
+    }
+    @Test fun routeAndRevoke() = runBlocking {
+        val vault = object : BetaVault {
+            var data: String? = null
+            var blocked = false
+            override fun read() = data
+            override fun save(value: String?) { if (blocked) throw IOException(); data = value }
+        }
+        var publicCalls = 0
+        var revoked = false
+        fun repository() = UpdateRepository(vault, UpdateSource { publicCalls++; null }) { password ->
+            UpdateSource { if (revoked || password != "sample") throw InvalidBeta(); null }
+        }
+        val repo = repository()
+        repo.check(98)
+        assertEquals(1, publicCalls)
+        assertTrue(runCatching { repo.unlock("invalid",98) }.exceptionOrNull() is InvalidBeta)
+        assertNull(vault.data)
+        repo.unlock("sample",98)
+        assertTrue(repo.beta.value)
+        val next = repository()
+        next.check(98)
+        assertTrue(next.beta.value)
+        assertEquals(1,publicCalls)
+        vault.blocked = true
+        assertTrue(runCatching { next.disable() }.isFailure)
+        assertTrue(next.beta.value)
+        vault.blocked = false
+        next.disable()
+        assertNull(vault.data)
+        assertFalse(next.beta.value)
+        next.check(98)
+        assertEquals(2,publicCalls)
+        next.unlock("sample",98)
+        revoked = true
+        assertTrue(runCatching { next.check(98) }.exceptionOrNull() is InvalidBeta)
+        assertFalse(next.beta.value)
+        assertNull(vault.data)
+        next.check(98)
+        assertEquals(3,publicCalls)
+    }
+}

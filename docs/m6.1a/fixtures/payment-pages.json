@@ -1,0 +1,1668 @@
+{
+  "version": 1,
+  "provenance": "独立合成，不对应第三方真实节点或规则。标识符、商户名和金额均为示例。",
+  "defaults": {
+    "phase": "accessibility-mvp",
+    "enabled": true,
+    "enabledPackages": [
+      "com.tencent.mm",
+      "com.eg.android.AlipayGphone"
+    ],
+    "currency": "CNY"
+  },
+  "cases": [
+    {
+      "id": "WX-01",
+      "description": "微信现场成功",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": [
+          2600
+        ]
+      }
+    },
+    {
+      "id": "ALI-01",
+      "description": "支付宝现场成功",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.eg.android.AlipayGphone",
+          "window": "receipt",
+          "session": "live-A",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "交易成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "￥83.50",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "青禾小馆",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-A01"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": [
+          8350
+        ]
+      }
+    },
+    {
+      "id": "REDIRECT-01",
+      "description": "电商成功提示被拒，白名单支付 App 真正完成后识别",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "example.market",
+          "window": "unsupported",
+          "liveTransition": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "value",
+              "field": "amount",
+              "text": "¥26.00"
+            }
+          ]
+        },
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ],
+          "referrer": "example.market"
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": [
+          2600
+        ]
+      }
+    },
+    {
+      "id": "PAYABLE-01",
+      "description": "待付金额",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.eg.android.AlipayGphone",
+          "window": "pending",
+          "liveTransition": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "等待付款"
+            },
+            {
+              "role": "value",
+              "field": "amount",
+              "text": "¥26.00"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "AUTH-01",
+      "description": "认证页面覆盖",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "authentication",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [],
+          "blockedWindow": true
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "ORIGINAL-01",
+      "description": "原价与优惠，金额证据不足",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "value",
+              "field": "listedPrice",
+              "text": "¥30.00"
+            },
+            {
+              "role": "value",
+              "field": "discount",
+              "text": "¥4.00"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "COUPON-01",
+      "description": "实付与原价和优惠并存",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            },
+            {
+              "role": "value",
+              "field": "listedPrice",
+              "text": "¥30.00"
+            },
+            {
+              "role": "value",
+              "field": "discount",
+              "text": "¥4.00"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": [
+          2600
+        ]
+      }
+    },
+    {
+      "id": "BALANCE-01",
+      "description": "账户余额",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "unsupported",
+          "liveTransition": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "账户余额"
+            },
+            {
+              "role": "value",
+              "field": "balance",
+              "text": "¥305.00"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "HISTORY-01",
+      "description": "历史详情存在成功、实付和商户",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "history",
+          "session": "live-1",
+          "liveTransition": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "CHAT-01",
+      "description": "同包聊天中出现成功词和金额",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "chat",
+          "liveTransition": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "value",
+              "field": "chatText",
+              "text": "¥26.00"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "TRANSFER-01",
+      "description": "个人转账成功",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.eg.android.AlipayGphone",
+          "window": "transfer",
+          "liveTransition": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "转账成功"
+            },
+            {
+              "role": "value",
+              "field": "amount",
+              "text": "¥26.00"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "REFUND-01",
+      "description": "退款成功",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.eg.android.AlipayGphone",
+          "window": "refund",
+          "liveTransition": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "退款成功"
+            },
+            {
+              "role": "value",
+              "field": "amount",
+              "text": "¥26.00"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "GIFT-01",
+      "description": "红包成功",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "red-envelope",
+          "liveTransition": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "红包发送成功"
+            },
+            {
+              "role": "value",
+              "field": "amount",
+              "text": "¥26.00"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "AMOUNT-01",
+      "description": "两个实付字段冲突",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            },
+            {
+              "role": "value",
+              "field": "amount",
+              "text": "¥27.00"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "AMOUNT-02",
+      "description": "小数精度不合法",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.001",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-P"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "AMOUNT-03",
+      "description": "溢出",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥92233720368547758.08",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-BIG"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "AMOUNT-04",
+      "description": "非人民币和零值均拒绝",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "USD 26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-FX"
+            }
+          ]
+        },
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥0.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-ZERO"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "MERCHANT-01",
+      "description": "实付可靠，商户缺失时留空",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": [
+          2600
+        ],
+        "fields": {
+          "merchant": null,
+          "category": null
+        }
+      }
+    },
+    {
+      "id": "REPLAY-01",
+      "description": "同一窗口重复事件、刷新、前后台",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            }
+          ]
+        },
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            }
+          ],
+          "reason": "content-event"
+        },
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            }
+          ],
+          "reason": "refresh"
+        },
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            }
+          ],
+          "reason": "foreground"
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": [
+          2600
+        ]
+      }
+    },
+    {
+      "id": "SAME-01",
+      "description": "连续同商户同金额，两笔有不同支付身份",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        },
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-2",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W12"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": [
+          2600,
+          2600
+        ]
+      }
+    },
+    {
+      "id": "SAME-02",
+      "description": "连续两笔同额，两条独立现场会话，无支付 ID",
+      "setup": {},
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            }
+          ]
+        },
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-2",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": [
+          2600,
+          2600
+        ]
+      }
+    },
+    {
+      "id": "RESTART-01",
+      "description": "进程重启，已确认身份继续防重",
+      "setup": {
+        "persisted": [
+          {
+            "id": "SYNTH-W11",
+            "status": "CONFIRMED"
+          }
+        ],
+        "restart": true
+      },
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "RESTART-02",
+      "description": "进程重启后弱证据停留成功页",
+      "setup": {
+        "restart": true
+      },
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": null,
+          "liveTransition": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "IGNORE-01",
+      "description": "已忽略的强身份重放",
+      "setup": {
+        "persisted": [
+          {
+            "id": "SYNTH-W11",
+            "status": "DISMISSED"
+          }
+        ]
+      },
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "NOTICE-01",
+      "description": "首期通知无监听",
+      "setup": {},
+      "events": [
+        {
+          "channel": "notification",
+          "package": "com.tencent.mm",
+          "eventId": "notice-A",
+          "fresh": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "商户付款成功"
+            },
+            {
+              "role": "value",
+              "field": "amount",
+              "text": "¥26.00"
+            },
+            {
+              "role": "value",
+              "field": "merchant",
+              "text": "松岚咖啡"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "NOTICE-02",
+      "description": "后续通知和节点具同一强支付身份",
+      "setup": {
+        "phase": "notification-evaluation"
+      },
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        },
+        {
+          "channel": "notification",
+          "package": "com.tencent.mm",
+          "eventId": "notice-A",
+          "fresh": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "商户付款成功"
+            },
+            {
+              "role": "value",
+              "field": "amount",
+              "text": "¥26.00"
+            },
+            {
+              "role": "value",
+              "field": "merchant",
+              "text": "松岚咖啡"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        },
+        {
+          "channel": "notification",
+          "package": "com.tencent.mm",
+          "eventId": "notice-A",
+          "fresh": false,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "商户付款成功"
+            },
+            {
+              "role": "value",
+              "field": "amount",
+              "text": "¥26.00"
+            },
+            {
+              "role": "value",
+              "field": "merchant",
+              "text": "松岚咖啡"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": [
+          2600
+        ]
+      }
+    },
+    {
+      "id": "NOTICE-03",
+      "description": "后续通知仅金额相同，缺关联证据",
+      "setup": {
+        "phase": "notification-evaluation"
+      },
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            }
+          ]
+        },
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-2",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            }
+          ]
+        },
+        {
+          "channel": "notification",
+          "package": "com.tencent.mm",
+          "eventId": "notice-A",
+          "fresh": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "商户付款成功"
+            },
+            {
+              "role": "value",
+              "field": "amount",
+              "text": "¥26.00"
+            },
+            {
+              "role": "value",
+              "field": "merchant",
+              "text": "松岚咖啡"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": [
+          2600,
+          2600
+        ]
+      }
+    },
+    {
+      "id": "PERMISSION-01",
+      "description": "微信来源关闭",
+      "setup": {
+        "enabledPackages": [
+          "com.eg.android.AlipayGphone"
+        ]
+      },
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "PERMISSION-02",
+      "description": "全局关闭，即使来源开关开启",
+      "setup": {
+        "enabled": false,
+        "enabledPackages": [
+          "com.tencent.mm"
+        ]
+      },
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": []
+      }
+    },
+    {
+      "id": "CATEGORY-01",
+      "description": "用户历史纠正优先",
+      "setup": {
+        "history": [
+          {
+            "package": "com.tencent.mm",
+            "merchant": "松岚咖啡",
+            "category": "餐饮/咖啡",
+            "explicit": true
+          }
+        ]
+      },
+      "events": [
+        {
+          "channel": "accessibility",
+          "package": "com.tencent.mm",
+          "window": "receipt",
+          "session": "live-1",
+          "liveTransition": true,
+          "nodes": [
+            {
+              "role": "status",
+              "text": "支付成功"
+            },
+            {
+              "role": "label",
+              "text": "实付金额",
+              "field": "amount"
+            },
+            {
+              "role": "value",
+              "text": "¥26.00",
+              "field": "amount"
+            },
+            {
+              "role": "label",
+              "text": "商户",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "text": "松岚咖啡",
+              "field": "merchant"
+            },
+            {
+              "role": "value",
+              "field": "syntheticPaymentId",
+              "text": "SYNTH-W11"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "newDraftAmountsMinor": [
+          2600
+        ],
+        "fields": {
+          "category": "餐饮/咖啡"
+        }
+      }
+    }
+  ]
+}

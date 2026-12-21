@@ -1,0 +1,85 @@
+package com.foldledger.app.ui.update
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.foldledger.app.core.update.UpdateRelease
+import org.junit.*
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.net.URL
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk=[35])
+class UpdateCardTest {
+    @get:Rule val rule=createComposeRule()
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun narrowLargeFontKeepsLabelsAboveTrack() = verifyProgress(224, 1.6f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun regularProgressStaysOnOneLine() = verifyProgress(328, 1f)
+
+    private fun verifyProgress(width: Int, scale: Float) {
+        val release = UpdateRelease(82,"82","",URL("https://example.invalid"),128000000,false)
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                Box(Modifier.width(width.dp)) {
+                    DownloadProgress(UpdateState.Downloading(release,100,128000000,128000000,123400000))
+                }
+            }
+        }
+        val percent = rule.onNodeWithText("100%").assertIsDisplayed()
+        val details = rule.onNodeWithText("128.0 / 128.0\u00a0MB · 123.4\u00a0MB/s").assertIsDisplayed()
+        val track = rule.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo))
+            .assertHeightIsEqualTo(8.dp).fetchSemanticsNode().boundsInRoot
+        for (node in listOf(percent, details)) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            if (node === percent || scale == 1f) Assert.assertEquals(1, layout.lineCount)
+            Assert.assertEquals(layout.layoutInput.text.length, layout.getLineEnd(layout.lineCount - 1))
+            for (line in 0 until layout.lineCount) {
+                Assert.assertFalse(layout.isLineEllipsized(line))
+                Assert.assertTrue(layout.getLineRight(line) <= layout.size.width + 1f)
+                Assert.assertTrue(layout.getLineBottom(line) <= layout.size.height + 1f)
+            }
+            Assert.assertTrue(node.fetchSemanticsNode().boundsInRoot.bottom < track.top)
+        }
+        val a = percent.fetchSemanticsNode().boundsInRoot
+        val b = details.fetchSemanticsNode().boundsInRoot
+        if (scale == 1f) Assert.assertTrue(a.right <= b.left && a.bottom > b.top)
+        else Assert.assertTrue(a.bottom <= b.top)
+    }
+
+    private fun exercise() {
+        val release=UpdateRelease(81,"81",(1..24).joinToString("\n") { "优化第"+it+"项" },URL("https://example.invalid"),50000000,false)
+        val step=mutableStateOf(0)
+        rule.setContent {
+            val stage=step.value
+            UpgradeCard(release.versionName,release.sizeBytes,release.notes,
+                if(stage==1) UpdateState.Downloading(release,64,32000000,50000000,1000000) else null,
+                false,stage==2,stage==3,stage>=3,null,{step.value=2},{step.value=0}) {step.value++}
+        }
+        rule.onNodeWithText("立即更新").assertIsDisplayed()
+        rule.onNodeWithText("优化 第24项").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("立即更新").performClick()
+        rule.onNodeWithText("64%").assertIsDisplayed()
+        rule.onNodeWithText("取消下载").performClick()
+        rule.onNodeWithText("重试下载").performClick()
+        rule.onNodeWithText("去开启并安装").performClick()
+        rule.onNodeWithText("立即安装").assertIsDisplayed()
+    }
+    @Test @Config(qualifiers="w360dp-h780dp") fun cover()=exercise()
+    @Test @Config(qualifiers="w1182dp-h836dp-land") fun wide()=exercise()
+    @Test @Config(qualifiers="w836dp-h1182dp") fun tall()=exercise()
+}

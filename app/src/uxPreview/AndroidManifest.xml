@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Match the user's R2 probe component set, without its frame logging or window lease. -->
+    <application>
+        <service android:name="com.google.android.accessibility.selecttospeak.SelectToSpeakService" tools:node="remove" />
+        <receiver android:name=".core.data.subscriptions.SubscriptionReminderReceiver" tools:node="remove" />
+    </application>
+</manifest>

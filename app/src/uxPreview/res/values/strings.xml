@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">晴账体验版 V90</string>
+    <string name="auto_payment_service_name">晴账体验版 V90自动记账</string>
+    <string name="payment_notice_service">晴账体验版 V90支付通知识别</string>
+</resources>

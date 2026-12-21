@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
+    <application android:name="android.app.Application" android:label="Billio 折叠记账 UI Lab"
+        tools:replace="android:name,android:label">
+        <activity android:name=".MainActivity" tools:node="remove" />
+        <receiver android:name=".core.data.subscriptions.SubscriptionReminderReceiver" tools:node="remove" />
+        <service android:name="com.google.android.accessibility.selecttospeak.SelectToSpeakService" tools:node="remove" />
+        <activity android:name=".uilab.MotionLabActivity" android:exported="false"
+            android:resizeableActivity="true" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".uilab.UiLabActivity" android:exported="true"
+            android:resizeableActivity="true" android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

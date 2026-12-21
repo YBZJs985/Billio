@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auto_payment_service_name">Billio automatic bookkeeping</string>
+    <string name="auto_payment_service_description">Reads necessary fields on payment result screens in the enabled WeChat, Alipay, shopping, travel and service apps, including merchant payments, outgoing transfers and red packets, and works with notification access for payment notices. Records locally in confirm, manual amount or hands-free mode. It does not read chats or passwords, tap another app, or make payments.</string>
+    <string name="payment_notice_service">Billio payment receipts</string>
+</resources>
