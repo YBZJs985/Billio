@@ -1,0 +1,98 @@
+Billio 非商业使用及衍生作品授权协议 1.0
+Billio Noncommercial Use and Derivative Works License 1.0
+
+Copyright © 2026 懿苯正惊
+https://github.com/YBZJs985/Billio
+
+中文正文
+
+1. 适用范围
+
+本协议适用于随本协议提供的 Billio 原创代码和资源中，原作者懿苯正惊有权许可的部分（下称“本软件”）。修改、移植、换皮或整合本软件形成的衍生作品也受本协议约束。第三方内容和品牌标识按第 5 条处理。本协议不限制适用法律规定无需许可即可行使的权利。
+
+2. 免费使用与修改
+
+在遵守本协议的前提下，原作者授予你全球范围、免费、非独占的许可，允许你为非商业目的使用、复制、学习、研究、修改、编译并免费分发本软件及其衍生作品。个人可永久免费用于非商业记账。仅自用的修改无需公开。未明确授予的权利由相应权利人保留。
+
+3. 禁止商业使用和募集资金
+
+未经原作者事先书面授权，不得直接或间接利用本软件或其衍生作品获取商业利益，包括但不限于下列行为。
+
+- 出售源码或安装包，对下载、安装、使用、更新、功能解锁、激活码或会员资格收费。
+- 通过付费社群、付费网盘、捆绑销售、广告、推广返佣等方式变现。
+- 换名、换皮后牟利，或将本软件集成到商业产品、收费服务或付费托管平台。
+
+未经原作者事先书面授权，第三方不得借本软件或衍生作品募集资金、接受赞助或为自己或他人引导捐赠。不得以自愿付款等名义规避上述限制。
+
+4. 分发、署名和对应源码
+
+分发原版或修改版时，须随附本协议全文，保留原作者署名“懿苯正惊”、版权声明、原仓库地址和已有许可声明。对你分发的本软件及其修改部分，须按本协议相同条款授权，不得另加限制。
+
+公开分发原版或修改版时，须同时免费公开该版本完整、可编辑的对应源码，包括你的修改、依赖清单、构建脚本和必要的构建说明。须在分发页面或随附文档中提供可直接访问的源码或准确版本链接，并在分发期间保持可用。不得仅提供与所发版本不符的上游源码。无需提供私钥、凭据或用户数据。
+
+5. 品牌与第三方权利
+
+修改版须明显标注“非官方修改版”或含义相同的声明，注明修改者与主要变更，不得冒充官方或暗示原作者认可。除按本协议署名、如实说明来源或原样分发未修改版本所必需的使用外，本协议不授予使用 Billio 名称、Logo 或品牌视觉资产作为产品标识的权利。
+
+第三方库、字体、图标、商标及其他第三方材料归各自权利人所有，适用其各自的许可或使用条件。本协议不替代其许可，也不对第三方已授予的权利增加限制。分发者须自行确认相关权限并保留必要声明。
+
+6. 用户隐私
+
+不得利用本软件或衍生作品窃取、出售或泄露用户数据。未经用户事先知情同意，不得上传或向第三方提供账单、账户信息、备份或其他个人数据。处理用户数据须遵守适用法律。
+
+7. 违约与终止
+
+违反本协议时，本协议授予违规方的许可自动终止。违规方须立即停止依赖本许可的使用和分发，移除其控制的违规分发内容。原作者保留依法追究责任的权利。终止不影响独立遵守本协议的其他接收者的许可。
+
+8. 免责声明与语言
+
+在适用法律允许的范围内，本软件按现状提供，不保证无错误或适合特定用途。请妥善备份数据。原作者不对第三方修改、分发或维护造成的数据丢失或财产损失承担责任，但法律禁止免除或限制的责任除外。
+
+英文译文供参考。两种文本如有不一致，以中文正文为准。
+
+
+English translation
+
+1. Scope
+
+This license covers original Billio code and resources distributed with it that the original author, 懿苯正惊, has authority to license (the “Software”). It also applies to derivative works created by modifying, porting, reskinning or integrating the Software. Section 5 addresses third-party materials and branding. This license does not restrict rights exercisable without permission under applicable law.
+
+2. Free use and modification
+
+Subject to these terms, the original author grants you a worldwide, royalty-free, nonexclusive license to use, copy, study, research, modify, build and distribute the Software and its derivatives free of charge for noncommercial purposes. Individuals may use it for noncommercial bookkeeping indefinitely at no charge. Private modifications need not be published. The respective rights holders reserve all rights not expressly granted.
+
+3. Commercial use and fundraising restrictions
+
+Without prior written authorization from the original author, you may not use the Software or its derivatives for direct or indirect commercial gain. Prohibited activities include the following.
+
+- Selling source code or binaries, or charging for downloads, installation, use, updates, feature unlocks, activation codes or memberships.
+- Monetizing through paid communities, paid file hosting, bundles, advertising or referral commissions.
+- Profiting from rebranding or reskinning, or integrating the Software into commercial products, paid services or paid hosting platforms.
+
+Without prior written authorization from the original author, third parties may not use the Software or its derivatives to raise funds, accept sponsorships or solicit donations for themselves or others. Labeling payments as voluntary does not circumvent these restrictions.
+
+4. Distribution, attribution and corresponding source
+
+When distributing original or modified copies, include this license in full and retain the original author's credit “懿苯正惊”, copyright notices, original repository URL and existing license notices. License the Software and your modifications to it under these same terms without additional restrictions.
+
+When publicly distributing original or modified copies, simultaneously make the complete editable corresponding source for that version publicly available free of charge. Include your changes, dependency lists, build scripts and necessary build instructions. Provide directly accessible source or a link to the exact version on the distribution page or in accompanying documentation. Keep it available throughout distribution. A link to mismatched upstream source is insufficient. Private keys, credentials and user data need not be disclosed.
+
+5. Branding and third-party rights
+
+Prominently identify modified versions as unofficial, name the modifier and describe the main changes. Do not impersonate the official project or imply endorsement by the original author. Except as necessary for attribution, accurate identification of origin or redistribution of unchanged copies, this license grants no right to use the Billio name, logo or visual branding as product identifiers.
+
+Third-party libraries, fonts, icons, trademarks and other materials belong to their respective rights holders and are subject to their own licenses or terms. This license neither replaces those terms nor restricts rights granted by third parties. Distributors must verify permissions and preserve required notices.
+
+6. User privacy
+
+Do not use the Software or its derivatives to steal, sell or leak user data. Do not upload or share transactions, account information, backups or other personal data with third parties without the user's prior informed consent. Comply with applicable data protection laws.
+
+7. Breach and termination
+
+A breach automatically terminates the rights granted to the violating party under this license. That party must immediately stop use and distribution relying on this license and remove infringing distributions under its control. The original author reserves the right to pursue legal remedies. Termination does not affect other recipients who independently comply with this license.
+
+8. Disclaimer and language
+
+To the extent permitted by applicable law, the Software is provided as is, without warranty of error-free operation or fitness for a particular purpose. Back up your data. The original author disclaims liability for data loss or property damage caused by third-party modifications, distribution or maintenance, except where liability cannot legally be excluded or limited.
+
+This English translation is provided for reference. The Chinese text prevails in case of discrepancies.
