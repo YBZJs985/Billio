@@ -25,7 +25,9 @@ internal class AndroidBetaVault(context: Context) : BetaVault {
     }
     override fun read() = prefs.getString("credential", null)
     override fun save(value: String?) {
-        if (!prefs.edit().putString("credential", value).commit()) throw IOException()
+        val edit = prefs.edit()
+        if (value == null) edit.remove("credential") else edit.putString("credential", value)
+        if (!edit.commit()) throw IOException()
     }
 }
 

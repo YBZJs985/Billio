@@ -23,6 +23,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -106,7 +109,10 @@ internal fun SupportAuthor(compact: Boolean) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val angle by animateFloatAsState(if (expanded) 180f else 0f, tween(Support.reveal, easing = FoldLedgerMotion.StandardEasing), label = "support")
     val reveal = remember { BringIntoViewRequester() }
-    SettingsCard(Modifier.padding(top = 12.dp).animateContentSize(tween(Support.reveal, easing = FoldLedgerMotion.StandardEasing))) {
+    val bottomBar = LocalFLBottomBarHeight.current
+    val bottomInset = with(LocalDensity.current) { (bottomBar + 20.dp).toPx() }
+    var contentHeight by remember { mutableIntStateOf(0) }
+    SettingsCard(Modifier.padding(top = 12.dp).softGlass(Style.SettingsShape).animateContentSize(tween(Support.reveal, easing = FoldLedgerMotion.StandardEasing))) {
         BillioActionRow("支持一下作者", { expanded = !expanded },
             subtitle = "本地优先，无广告。谢谢你的喜欢",
             leading = { FoldLedgerIconBadge(previewIcon(PreviewIconKey.COFFEE)) },
@@ -115,7 +121,7 @@ internal fun SupportAuthor(compact: Boolean) {
             showChevron = false, showTopDivider = false)
         AnimatedVisibility(expanded, enter = fadeIn(tween(Support.fade, 40)), exit = fadeOut(tween(Support.exit))) {
             val methods = listOf("微信", "支付宝")
-            Column(Modifier.fillMaxWidth().bringIntoViewRequester(reveal),
+            Column(Modifier.fillMaxWidth().bringIntoViewRequester(reveal).onSizeChanged { contentHeight = it.height },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (compact) {
                     FoldLedgerSegmentedPill(methods, selected, { selected = it }, Modifier.widthIn(max = 260.dp), liquid = true)
@@ -126,9 +132,12 @@ internal fun SupportAuthor(compact: Boolean) {
                     }
                 }
             }
-            LaunchedEffect(expanded, compact) {
+            LaunchedEffect(expanded, compact, contentHeight, bottomInset) {
+                if (!expanded || contentHeight == 0) return@LaunchedEffect
                 delay(360)
-                if (expanded) reveal.bringIntoView()
+                // The floating navigation bar overlays the scroll viewport.
+                val bottom = contentHeight.toFloat()
+                reveal.bringIntoView(Rect(0f, bottom - 1f, 1f, bottom + bottomInset))
             }
         }
     }
@@ -153,7 +162,9 @@ private fun PaymentCode(index: Int, name: String, modifier: Modifier = Modifier)
     }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Image(painterResource(resource), "$name 收款码",
-            Modifier.widthIn(max = 212.dp).fillMaxWidth().aspectRatio(1f).clip(Style.SettingsShape))
+            Modifier.widthIn(max = 212.dp).fillMaxWidth().aspectRatio(1f)
+                .border(Style.DividerThickness, com.foldledger.app.core.designsystem.FoldLedgerColors.WarmLine, Style.SettingsShape)
+                .clip(Style.SettingsShape))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(7.dp).background(if (index == 0) Support.wechat else Support.alipay,
                 androidx.compose.foundation.shape.CircleShape))
