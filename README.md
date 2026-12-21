@@ -5,9 +5,9 @@
 [下载正式版](https://github.com/YBZJs985/Billio/releases/latest)
 
 <p align="center">
-  <a href="docs/screenshots/home-outer.png"><img src="docs/screenshots/home-outer.png" width="23%" alt="Billio 账单首页 · 外屏竖屏"></a>
-  <a href="docs/screenshots/home-landscape.png"><img src="docs/screenshots/home-landscape.png" width="45%" alt="Billio 账单首页 · 内屏横屏"></a>
-  <a href="docs/screenshots/home-portrait.png"><img src="docs/screenshots/home-portrait.png" width="23%" alt="Billio 账单首页 · 内屏竖屏"></a>
+  <a href="docs/screenshots/home-fold-outer.png"><img src="docs/screenshots/home-fold-outer.png" width="23%" alt="Billio 账单首页 · 外屏竖屏"></a>
+  <a href="docs/screenshots/home-fold-landscape.png"><img src="docs/screenshots/home-fold-landscape.png" width="45%" alt="Billio 账单首页 · 内屏横屏"></a>
+  <a href="docs/screenshots/home-fold-portrait.png"><img src="docs/screenshots/home-fold-portrait.png" width="23%" alt="Billio 账单首页 · 内屏竖屏"></a>
 </p>
 
 ## 本地构建
