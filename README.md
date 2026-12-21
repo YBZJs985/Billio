@@ -4,6 +4,12 @@
 
 [下载正式版](https://github.com/YBZJs985/Billio/releases/latest)
 
+<p align="center">
+  <a href="docs/screenshots/home-outer.png"><img src="docs/screenshots/home-outer.png" width="23%" alt="Billio 账单首页 · 外屏竖屏"></a>
+  <a href="docs/screenshots/home-landscape.png"><img src="docs/screenshots/home-landscape.png" width="45%" alt="Billio 账单首页 · 内屏横屏"></a>
+  <a href="docs/screenshots/home-portrait.png"><img src="docs/screenshots/home-portrait.png" width="23%" alt="Billio 账单首页 · 内屏竖屏"></a>
+</p>
+
 ## 本地构建
 
 需要 JDK 21、Android SDK 35 和 Python 3。Windows 使用 gradlew.bat，macOS 和 Linux 使用 ./gradlew。
