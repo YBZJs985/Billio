@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import com.foldledger.app.core.data.assets.canDeleteIndividually
+import com.foldledger.app.core.data.assets.canEditAmount
 import com.foldledger.app.core.designsystem.FoldLedgerWorkspaceTokens as Workspace
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -120,13 +121,14 @@ internal fun TransferRoute(from: String, to: String, fontSize: TextUnit = 14.sp,
 
 @Composable
 internal fun TransferTimelineRow(item: AssetTransferEntity, portfolio: AssetPortfolioSnapshot,
-    requestRemoval: (AssetTransferEntity) -> Unit) {
+    edit: ((AssetTransferEntity) -> Unit)? = null, requestRemoval: (AssetTransferEntity) -> Unit) {
+    val editable = item.canEditAmount && edit != null
     fun name(id: Long) = portfolio.accounts.firstOrNull { it.account.id == id }?.account?.name ?: "已归档账户"
     val at = Instant.ofEpochMilli(item.occurredAtEpochMs).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
     val kind = if (item.transferKind == TransferKind.CREDIT_REPAYMENT) "还款" else "转账"
     val action = if (item.canDeleteIndividually) Modifier.combinedClickable(
-        role = Role.Button, onClickLabel = "删除转账", onLongClickLabel = "删除转账",
-        onClick = { requestRemoval(item) }, onLongClick = { requestRemoval(item) }
+        role = Role.Button, onClickLabel = if (editable) "编辑转账" else "删除转账", onLongClickLabel = "删除转账",
+        onClick = { if (editable) edit?.invoke(item) else requestRemoval(item) }, onLongClick = { requestRemoval(item) }
     ) else Modifier
     Row(Modifier.fillMaxWidth().then(action).padding(horizontal = Workspace.RowInset, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -140,7 +142,7 @@ internal fun TransferTimelineRow(item: AssetTransferEntity, portfolio: AssetPort
         Text(portfolio.show(item.amountMinor), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             color = Colors.InkPrimary, modifier = Modifier.widthIn(max = 150.dp))
         if (item.canDeleteIndividually) {
-            Icon(previewIcon(PreviewIconKey.TRASH), null, tint = Colors.InkMuted, modifier = Modifier.size(16.dp))
+            Icon(previewIcon(if (editable) PreviewIconKey.EDIT else PreviewIconKey.TRASH), null, tint = Colors.InkMuted, modifier = Modifier.size(16.dp))
         }
     }
 }

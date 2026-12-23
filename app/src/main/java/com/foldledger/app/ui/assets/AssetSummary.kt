@@ -321,7 +321,7 @@ internal fun AccountHistory(repo: AssetAccountRepository, data: AssetPortfolioSn
             }
             Text(data.show(amount),color=Colors.WarmInk,fontSize=13.sp)
             if (manage && move != null && move.canDeleteIndividually) {
-                FoldLedgerTextAction("删除", { onDelete(move) }, danger = true, horizontalPadding = 4.dp)
+                FoldLedgerTextAction(if (move.canEditAmount) "编辑" else "删除", { onDelete(move) }, danger = !move.canEditAmount, horizontalPadding = 4.dp)
             }
         }
     }

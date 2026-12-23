@@ -156,21 +156,19 @@ internal fun ProjectForm(row: ClaimProject, close: () -> Unit, select: (Long) ->
     var target by rememberSaveable { mutableStateOf(row.target) }
     var note by rememberSaveable { mutableStateOf(row.note) }
     var pin by rememberSaveable { mutableStateOf(row.pinned) }
-    var archive by rememberSaveable { mutableStateOf(row.archived) }
     var remove by remember { mutableStateOf(false) }
     var cancel by remember { mutableStateOf(false) }
     val save = claimAction(close)
     ClaimForm(if (row.id == 0L) "新建项目" else "编辑项目", onDismiss = close,
         confirmEnabled = name.isNotBlank() && (budget.isBlank() || (budget.minor() ?: 0) > 0),
         onConfirm = { save { select(project(row.copy(name = name, budget = budget.minor(), target = target,
-            note = note, pinned = pin, archived = archive))) } }) {
+            note = note, pinned = pin))) } }) {
         FoldLedgerInputField(name, { name = it }, label = "项目名称")
         FoldLedgerInputField(budget, { budget = it }, label = "项目预算（元）", placeholder = "不限")
         FoldLedgerInputField(target, { target = it }, label = "结算对象")
         FoldLedgerInputField(note, { note = it }, label = "默认报销备注")
-        if (!archive) FoldLedgerSelectionRow("设为默认锁定项目", pin, { pin = it })
+        if (!row.archived) FoldLedgerSelectionRow("设为默认锁定项目", pin, { pin = it })
         if (row.id > 0) {
-            FoldLedgerSelectionRow("归档", archive, { archive = it })
             Pill("删除项目", danger = true) { remove = true }
         }
     }

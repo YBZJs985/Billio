@@ -32,12 +32,17 @@ internal fun ClaimCard(open: () -> Unit) {
     val data = LocalClaims.current
     val pending = data.lines.filter { it.record.status == PENDING }
     val sent = data.lines.filter { it.record.status == SUBMITTED }
-    val empty = data.active.isEmpty() && pending.isEmpty() && sent.isEmpty()
+    val empty = data.ongoingCount == 0 && pending.isEmpty() && sent.isEmpty()
     Column(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 12.dp, vertical = 16.dp),
         Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label("项目报销", Modifier.weight(1f), 17, true)
-            Label(if (empty) "暂无待报销  ›" else "${data.active.size} 个进行中项目  ›")
+            Label(when {
+                data.ongoingCount > 0 -> "${data.ongoingCount} 个进行中项目  ›"
+                !empty -> "查看明细  ›"
+                data.settledIds.isNotEmpty() -> "已全部结清  ›"
+                else -> "暂无待报销  ›"
+            })
         }
         if (!empty) Label("待报销 ${pending.size} 笔 · ${pending.sumClaims().yuan()}" +
             if (sent.isEmpty()) "" else " · 已提交 ${sent.sumClaims().yuan()} 待打款")
@@ -132,6 +137,7 @@ internal fun ClaimWorkspace(spec: AdaptiveLayoutSpec, clearance: LocalizedCutout
     var ids by remember(projectId, category, index) { mutableStateOf(setOf<Long>()) }
     val selected = visible.filter { it.id in ids }
     var form by remember { mutableStateOf<ClaimProject?>(null) }
+    var closing by remember { mutableStateOf<ClaimProject?>(null) }
     var history by rememberSaveable { mutableStateOf(false) }
     var copy by rememberSaveable { mutableStateOf(false) }
     var editor by remember { mutableStateOf<ClaimLine?>(null) }
@@ -157,8 +163,10 @@ internal fun ClaimWorkspace(spec: AdaptiveLayoutSpec, clearance: LocalizedCutout
                                 data.data.projects.forEach { row ->
                                     Rule()
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Label(row.name + when { row.pinned -> " · 默认"; row.archived -> " · 已归档"; else -> "" },
+                                        Label(row.name + when { row.archived -> " · 已结束"; row.id in data.settledIds -> " · 已结清"; row.pinned -> " · 默认"; else -> "" },
                                             Modifier.weight(1f).clickable { projectId = row.id; category = null; index = 3; settings = false }, 14, true)
+                                        Pill(if (row.archived) "重新开启" else "结束") { closing = row }
+                                        Spacer(Modifier.width(6.dp))
                                         Pill("编辑") { form = row }
                                     }
                                 }
@@ -166,6 +174,16 @@ internal fun ClaimWorkspace(spec: AdaptiveLayoutSpec, clearance: LocalizedCutout
                             item { CategoryManager() }
                         } else {
                             item { ProjectPicker(project?.id, true) { projectId = it; category = null } }
+                            if (project != null) item {
+                                Strip {
+                                    Label(when {
+                                        project.archived -> "已结束"
+                                        project.id in data.settledIds -> "已结清"
+                                        else -> "进行中"
+                                    }, bold = true)
+                                    Pill(if (project.archived) "重新开启" else "结束项目") { closing = project }
+                                }
+                            }
                             item { Summary(project, lines, category) { category = it } }
                             item {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -173,7 +191,7 @@ internal fun ClaimWorkspace(spec: AdaptiveLayoutSpec, clearance: LocalizedCutout
                                     Strip {
                                         Pill("一键复制") { copy = true }
                                         Pill(if (multi) "完成" else "多选", multi) { if (multi) clear() else multi = true }
-                                        if (data.data.prefs.enabled) Pill("＋ 从历史订单转入") { history = true }
+                                        if (data.data.prefs.enabled && project?.archived != true) Pill("＋ 从历史订单转入") { history = true }
                                     }
                                 }
                             }
@@ -210,6 +228,22 @@ internal fun ClaimWorkspace(spec: AdaptiveLayoutSpec, clearance: LocalizedCutout
                 }
             }
         }
+    }
+    closing?.let { row ->
+        val outstanding = data.lines.count { it.record.projectId == row.id && it.record.status != PAID }
+        val verb = if (row.archived) "重新开启" else "结束项目"
+        FoldLedgerConfirmDialog(if (row.archived) "重新开启「${row.name}」？" else "结束「${row.name}」？",
+            when {
+                row.archived -> "可再次向此项目添加报销单。"
+                outstanding > 0 -> "仍有 $outstanding 笔未回款，结束后仍需处理。保留全部明细、凭证和回款记录。"
+                else -> "保留明细、凭证和回款记录，可在项目管理中重新开启。"
+            }, verb, onDismiss = { closing = null }, onConfirm = {
+                action {
+                    project(row.copy(archived = !row.archived))
+                    closing = null
+                    if (row.id == projectId && !row.archived) { projectId = null; category = null; clear() }
+                }
+            })
     }
     form?.let { ProjectForm(it, { form = null }) }
     if (history) HistorySheet(project?.takeUnless { it.archived }?.id ?: data.pinned?.id, { history = false }) {

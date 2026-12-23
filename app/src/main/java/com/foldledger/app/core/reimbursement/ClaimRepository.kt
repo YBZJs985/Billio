@@ -43,6 +43,11 @@ internal data class ClaimSnapshot(val data: ClaimBackup = ClaimBackup(), val lin
     val funds: List<AssetAccountEntity> = emptyList(), val names: Map<Long,String> = emptyMap()) {
     val byId = lines.associateBy { it.id }
     val active get() = data.projects.filterNot { it.archived }
+    val settledIds by lazy {
+        lines.groupBy { it.record.projectId }.filterValues { group -> group.all { it.record.status == PAID } }
+            .keys.filterNotNull().toSet()
+    }
+    val ongoingCount get() = active.count { it.id !in settledIds }
     val pinned get() = active.firstOrNull { it.pinned }
     fun guess(name: String?) = data.categories.firstOrNull { it.name == name } ?: data.categories.single { it.fallback }
 }

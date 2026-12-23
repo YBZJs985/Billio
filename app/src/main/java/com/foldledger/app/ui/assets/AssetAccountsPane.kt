@@ -82,6 +82,7 @@ import com.foldledger.app.ui.components.BillioStickyFooter
 import com.foldledger.app.ui.components.FoldLedgerAmount
 import com.foldledger.app.ui.components.FoldLedgerBottomSheet
 import com.foldledger.app.core.data.assets.canDeleteIndividually
+import com.foldledger.app.core.data.assets.canEditAmount
 import com.foldledger.app.ui.components.FoldLedgerCard
 import com.foldledger.app.ui.components.FoldLedgerDangerDialog
 import com.foldledger.app.ui.components.FoldLedgerDisclosure
@@ -127,6 +128,50 @@ internal fun assetKindTint(kind: AssetAccountKind): FoldLedgerTint = when (kind)
     AssetAccountKind.CASH -> FoldLedgerTint.GOLD
     AssetAccountKind.INVESTMENT -> FoldLedgerTint.VIOLET
     AssetAccountKind.OTHER -> FoldLedgerTint.SLATE
+}
+
+@Composable
+internal fun rememberTransferEditor(
+    portfolio: AssetPortfolioSnapshot, repository: AssetAccountRepository, onNotice: (String) -> Unit,
+    remove: (com.foldledger.app.core.database.entity.AssetTransferEntity) -> Unit
+): (com.foldledger.app.core.database.entity.AssetTransferEntity) -> Unit {
+    var editing by remember { mutableStateOf<com.foldledger.app.core.database.entity.AssetTransferEntity?>(null) }
+    val scope = rememberCoroutineScope()
+    editing?.let { row ->
+        var amount by rememberSaveable(row.id) { mutableStateOf(MoneyFormatter.formatEdit(row.amountMinor)) }
+        var saving by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
+        val parsed = MoneyFormatter.parseYuanToMinorOrNull(amount)
+        fun name(id: Long) = portfolio.accounts.find { it.account.id == id }?.account?.name ?: "已归档账户"
+        FoldLedgerBottomSheet(title = "编辑转账", onDismiss = { if (!saving) editing = null },
+            open = true, size = OverlaySize.FORM, footerContent = {
+                FoldLedgerPrimaryButton("保存修改", {
+                    if (!saving && parsed != null) {
+                        saving = true
+                        scope.launch {
+                            try {
+                                repository.editTransferAmount(row, parsed)
+                                editing = null
+                                onNotice("已修改转账金额")
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { error = (e as? IllegalArgumentException)?.message ?: "无法保存，请核对金额" }
+                            finally { saving = false }
+                        }
+                    }
+                }, Modifier.fillMaxWidth(), enabled = !saving && parsed != null && parsed > 0 && parsed != row.amountMinor)
+            }) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TransferMarks(row, portfolio, 32.dp)
+                TransferRoute(name(row.fromAssetId), name(row.toAssetId))
+            }
+            BillioFormFieldRow("转账金额", amount, { if (!saving) { amount = it; error = null } },
+                placeholder = "0.00", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            if (row.feeMinor > 0) FoldLedgerBody("手续费 ${portfolio.show(row.feeMinor)} 保持不变", secondary = true)
+            error?.let { FoldLedgerBody(it) }
+            FoldLedgerTextAction("删除转账", { editing = null; remove(row) }, enabled = !saving, danger = true)
+        }
+    }
+    return { if (it.canEditAmount) editing = it else remove(it) }
 }
 
 // Own the confirmation outside lazy rows so a list refresh cannot retarget an action.
@@ -200,7 +245,8 @@ internal fun AssetAccountsPane(
     var repayId by rememberSaveable { mutableStateOf<Long?>(null) }
     var saving by remember { mutableStateOf(false) }
     var manageTransfers by rememberSaveable { mutableStateOf(false) }
-    val requestRemoval = rememberTransferRemoval(portfolio, repository, onNotice)
+    val remove = rememberTransferRemoval(portfolio, repository, onNotice)
+    val requestRemoval = rememberTransferEditor(portfolio, repository, onNotice, remove)
     var transferOpen by rememberSaveable { mutableStateOf(false) }
     var deleteAccountId by rememberSaveable { mutableStateOf<Long?>(null) }
     val accountById = remember(portfolio.accounts) { portfolio.accounts.associateBy { it.account.id } }
@@ -332,7 +378,7 @@ internal fun AssetAccountsPane(
                         }
                         Text(portfolio.show(xfer.amountMinor), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Colors.InkPrimary)
                         if (manageTransfers && xfer.canDeleteIndividually) {
-                            FoldLedgerTextAction("删除", { requestRemoval(xfer) }, danger = true, horizontalPadding = 4.dp)
+                            FoldLedgerTextAction(if (xfer.canEditAmount) "编辑" else "删除", { requestRemoval(xfer) }, danger = !xfer.canEditAmount, horizontalPadding = 4.dp)
                         }
                     }
                 }

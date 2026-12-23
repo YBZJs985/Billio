@@ -47,6 +47,24 @@ class ClaimTest {
     private suspend fun budget(date: LocalDate = day) = MonthlyBudget(500000).observe(db, date, zone).first().spent
     private suspend fun balance() = assets.snapshot().accounts.single().currentBalanceMinor
 
+    @Test fun settledProjectLeavesOngoingAndCanBeClosedWithoutLosingPayment() = runTest {
+        repo.mark(listOf(create(1500)), project)
+        assertEquals(1, repo.snapshot().ongoingCount)
+        repo.change(repo.backup().claims, SUBMITTED)
+        repo.settle(repo.snapshot().lines, bank)
+        val before = repo.snapshot()
+        assertEquals(0, before.ongoingCount)
+        repo.project(before.active.single().copy(archived = true))
+        val after = repo.snapshot()
+        assertTrue(after.active.isEmpty())
+        assertNull(after.pinned)
+        assertEquals(before.data.claims, after.data.claims)
+        assertEquals(before.data.batches, after.data.batches)
+        repo.project(after.data.projects.single().copy(archived = false))
+        repo.mark(listOf(create(2500, 100)), project)
+        assertEquals(1, repo.snapshot().ongoingCount)
+    }
+
     @Test fun paidNeverBecomesIncomeAndSwitchDoesNotChangeBill() = runTest {
         val id = create(50000)
         val original = db.transactionDao().getById(id)

@@ -211,7 +211,7 @@ class AssetSummaryTest {
             val row = data.recentTransfers.single()
             rule.setContent {
                 val remove = rememberTransferRemoval(data, repo) {}
-                TransferTimelineRow(row, data, remove)
+                TransferTimelineRow(row, data, requestRemoval = remove)
             }
             assertEquals("alipay", resolveBrand(null, "支付宝", AssetAccountKind.ALIPAY)?.key)
             assertEquals("wechat", resolveBrand(null, "微信", AssetAccountKind.WECHAT)?.key)
@@ -226,6 +226,35 @@ class AssetSummaryTest {
             val after = runBlocking { repo.snapshot() }.accounts.associate { it.account.id to it.currentBalanceMinor }
             assertEquals(20000L, after[row.fromAssetId])
             assertEquals(3000L, after[row.toAssetId])
+        } finally { db.close() }
+    }
+
+    @Test fun editPreservesTransferAndRejectsStaleEdits() {
+        val db = Room.inMemoryDatabaseBuilder(rule.activity, FoldLedgerDatabase::class.java).allowMainThreadQueries().build()
+        val repo = AssetAccountRepository(db)
+        try {
+            runBlocking {
+                val from = repo.createAccount("支付宝", AssetAccountKind.ALIPAY, 20000)
+                val to = repo.createAccount("微信", AssetAccountKind.WECHAT, 3000)
+                repo.recordTransfer(from, to, 5000, 25)
+                val row = repo.snapshot().recentTransfers.single()
+                assertTrue(runCatching { repo.editTransferAmount(row, 0) }.isFailure)
+                repo.editTransferAmount(row, 1234)
+                assertTrue(runCatching { repo.editTransferAmount(row, 600) }.isFailure)
+                val data = repo.snapshot()
+                assertEquals(row.copy(amountMinor = 1234), data.recentTransfers.single())
+                assertEquals(18741L, data.accounts.single { it.account.id == from }.currentBalanceMinor)
+                assertEquals(4234L, data.accounts.single { it.account.id == to }.currentBalanceMinor)
+                val prepaid = repo.saveAccount(AssetAccountEntity(name = "餐卡", kind = "OTHER",
+                    initialBalanceMinor = 0, accountGroup = com.foldledger.app.core.database.entity.AccountGroup.PREPAID))
+                val id = repo.recordTransfer(from, prepaid, 200, 0)
+                val deposit = requireNotNull(db.assetAccountDao().transferById(id))
+                repo.editTransferAmount(deposit, 300)
+                val edited = deposit.copy(amountMinor = 300)
+                assertEquals(edited, db.assetAccountDao().transferById(id))
+                assertTrue(runCatching { repo.editTransferAmount(edited, Long.MAX_VALUE) }.isFailure)
+                assertEquals(edited, db.assetAccountDao().transferById(id))
+            }
         } finally { db.close() }
     }
 

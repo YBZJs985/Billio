@@ -177,6 +177,9 @@ interface AssetAccountDao {
         ORDER BY occurred_at_epoch_ms DESC, id DESC""")
     fun monthTransfers(start: Long, end: Long): Flow<List<AssetTransferEntity>>
 
+    @Query("UPDATE asset_transfers SET amount_minor = :amount WHERE id = :id")
+    suspend fun updateTransferAmount(id: Long, amount: Long): Int
+
     @Query("DELETE FROM asset_transfers WHERE id = :transferId")
     suspend fun deleteTransfer(transferId: Long)
 

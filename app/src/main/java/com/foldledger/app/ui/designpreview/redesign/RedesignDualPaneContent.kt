@@ -153,6 +153,7 @@ fun RedesignLedgerSheet(
     val assets = com.foldledger.app.ui.assets.LocalAssets.current
     val portfolio = assets?.data
     val removeTransfer = assets?.let { com.foldledger.app.ui.assets.rememberTransferRemoval(it.data, it.repo, it.notice) }
+    val editTransfer = if (assets != null && removeTransfer != null) com.foldledger.app.ui.assets.rememberTransferEditor(assets.data, assets.repo, assets.notice, removeTransfer) else null
     val moves = if (linked || portfolio == null) emptyList() else com.foldledger.app.ui.assets.LocalTransferRows.current
     val zone = java.time.ZoneId.systemDefault()
     val days = remember(dayGroups, moves, zone) { com.foldledger.app.ui.assets.timeline(dayGroups, moves, zone) }
@@ -214,7 +215,7 @@ fun RedesignLedgerSheet(
                 val tx = item.bill
                 if (tx == null) {
                     if (portfolio != null && item.transfer != null && removeTransfer != null) {
-                        com.foldledger.app.ui.assets.TransferTimelineRow(item.transfer, portfolio, removeTransfer)
+                        com.foldledger.app.ui.assets.TransferTimelineRow(item.transfer, portfolio, editTransfer, removeTransfer)
                     }
                     return@itemsIndexed
                 }

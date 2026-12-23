@@ -20,6 +20,9 @@ import kotlinx.coroutines.sync.withLock
 internal val AssetTransferEntity.canDeleteIndividually: Boolean
     get() = transferKind == TransferKind.TRANSFER && originKey?.startsWith("qianji:") != true
 
+internal val AssetTransferEntity.canEditAmount: Boolean
+    get() = canDeleteIndividually && !isRecurringTransfer && cycleKey == null && originKey == null
+
 data class AssetAccountOverview(
     val account: AssetAccountEntity,
     val currentBalanceMinor: Long,
@@ -424,6 +427,20 @@ class AssetAccountRepository(
                 )
             )
         }
+    }
+
+    suspend fun editTransferAmount(expected: AssetTransferEntity, amount: Long) = database.withTransaction {
+        require(expected.canEditAmount && dao.transferById(expected.id) == expected) { "记录已变化，请重新核对" }
+        require(amount > 0 && amount <= Long.MAX_VALUE - expected.feeMinor) { "请输入有效金额" }
+        val from = requireNotNull(dao.getById(expected.fromAssetId))
+        val to = requireNotNull(dao.getById(expected.toAssetId))
+        require(!from.isArchived && !to.isArchived && from.accountGroup != AccountGroup.CREDIT &&
+            to.accountGroup in setOf(AccountGroup.FUND, AccountGroup.PREPAID)) { "账户状态已变化" }
+        check(dao.updateTransferAmount(expected.id, amount) == 1)
+        // Validate aggregate sums inside this transaction so overflow rolls the edit back.
+        val balances = snapshot().accounts
+        require(from.accountGroup != AccountGroup.SAVINGS_POCKET ||
+            balances.single { it.account.id == from.id }.currentBalanceMinor >= 0) { "荷包余额不足" }
     }
 
     suspend fun deleteTransfer(expected: AssetTransferEntity) = database.withTransaction {
