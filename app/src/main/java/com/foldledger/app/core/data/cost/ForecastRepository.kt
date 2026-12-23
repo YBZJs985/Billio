@@ -32,7 +32,7 @@ internal class ForecastRepository(
     fun observe(today: LocalDate, zone: ZoneId) =
         database.invalidationTracker.createFlow(
             "transactions", "categories", "category_cost_profiles", "transaction_cost_tags",
-            "subscriptions", "subscription_renewals", "refund_links", "scheduled_transactions"
+            "subscriptions", "subscription_renewals", "refund_links", "claims", "claim_prefs", "scheduled_transactions"
         ).map { read(today, zone) }.combine(preferences.runwaySettings) { ledger, settings ->
             val plans = resolveRunwayPayments(today, settings, ledger.fixed, ledger.subscriptions, ledger.schedule)
             val subscriptions = ledger.subscriptions.associateBy { "sub:" + it.id }
@@ -71,7 +71,8 @@ internal class ForecastRepository(
             maxOf(from, Instant.ofEpochMilli(it).atZone(zone).toLocalDate())
         }
         val credits = refunds.read(end).refunds.filter { it.counted && it.applied > 0 && it.credit.occurredAtEpochMs >= start }
-        val purchases = dao.runwayExpenses(start, end).filter { it.amountMinor > 0 }
+        val costs = refunds.read(end).personal(start, end)
+        val purchases = dao.runwayExpenses(start, end).map { row -> costs[row.id]?.let { row.copy(amountMinor = it) } ?: row }.filter { it.amountMinor > 0 }
         val extraOriginals = credits.map { it.original }.filter { it.occurredAtEpochMs < start }.distinctBy(TransactionEntity::id)
         val transactions = purchases + extraOriginals
         val tags = (dao.runwayTags(start, end) + extraOriginals.mapNotNull { dao.getTransactionCostTag(it.id) })

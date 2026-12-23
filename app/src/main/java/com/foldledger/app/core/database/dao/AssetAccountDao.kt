@@ -169,6 +169,14 @@ interface AssetAccountDao {
     @Query("DELETE FROM asset_transfers WHERE originKey LIKE :prefix || '%'")
     suspend fun rollbackImportedFlows(prefix: String): Int
 
+    @Query("SELECT * FROM asset_transfers WHERE id = :transferId")
+    suspend fun transferById(transferId: Long): AssetTransferEntity?
+
+    @Query("""SELECT * FROM asset_transfers
+        WHERE occurred_at_epoch_ms >= :start AND occurred_at_epoch_ms < :end
+        ORDER BY occurred_at_epoch_ms DESC, id DESC""")
+    fun monthTransfers(start: Long, end: Long): Flow<List<AssetTransferEntity>>
+
     @Query("DELETE FROM asset_transfers WHERE id = :transferId")
     suspend fun deleteTransfer(transferId: Long)
 

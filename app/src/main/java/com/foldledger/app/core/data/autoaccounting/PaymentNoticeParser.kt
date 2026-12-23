@@ -18,7 +18,8 @@ internal object PaymentNoticeParser {
         val manualAmount: Boolean = false,
         val reference: String? = null,
         val product: String? = null,
-        val packetIncome: Boolean = false
+        val packetIncome: Boolean = false,
+        val familyRule: String? = null
     )
 
     private val referenceLabel = Regex(
@@ -27,7 +28,7 @@ internal object PaymentNoticeParser {
     private val wechatTitles = setOf("微信支付", "微信支付凭证", "微信支付助手", "微信支付通知")
     private val alipayTitles = setOf("支付宝", "支付宝支付", "付款成功", "支付成功", "支出提醒", "交易提醒", "账单提醒")
     private val titleHints = setOf("支付", "付款", "支出", "扣款", "交易", "账单", "转账", "红包")
-    private val incoming = listOf("收款成功", "收款到账", "已收款", "已收钱", "收到转账", "向您转账", "向你转账", "转账给您", "转账给你", "已到账", "转账到账",
+    private val incoming = listOf("闲鱼交易收款", "钱款已打入", "卖出到账", "货款到账", "已入账", "成功收款", "收款成功", "收款到账", "已收款", "已收钱", "收到转账", "向您转账", "向你转账", "转账给您", "转账给你", "已到账", "转账到账",
         "向你付款", "向您付款", "向我付款", "收到红包", "领取红包", "已领取", "领取成功", "抢红包", "转入")
     private val failure = listOf("支付失败", "付款失败", "交易失败", "转账失败", "发送失败", "红包发送失败",
         "已取消", "取消支付", "取消付款", "支付取消", "付款取消", "已撤销", "交易关闭", "已退款", "退款成功",
@@ -55,6 +56,7 @@ internal object PaymentNoticeParser {
 
     private fun strictTitle(source: PaymentSource, raw: String): Boolean {
         val title = compact(raw)
+        if (source == PaymentSource.ALIPAY && AlipayFamily.serviceTitle(title)) return true
         if (title in wechatTitles || title in alipayTitles) return true
         if (source == PaymentSource.ALIPAY && title.contains("支付宝")) return true
         return source == PaymentSource.WECHAT && title.contains("微信支付")
@@ -127,20 +129,25 @@ internal object PaymentNoticeParser {
         }
         val title = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             ?: return Result("没有通知标题")
-        if (!titleAccepted(source, title)) return Result("标题不是支付服务通知")
+        val familyTitle = source == PaymentSource.ALIPAY && AlipayFamily.trusted(compact(title)) &&
+            AlipayFamily.contains(compact(visibleBody(n)))
+        if (!familyTitle && !titleAccepted(source, title)) return Result("标题不是支付服务通知")
         val categoryAllowed = n.category == null || n.category in setOf(
             Notification.CATEGORY_STATUS, Notification.CATEGORY_EVENT, Notification.CATEGORY_REMINDER
         )
         // 部分系统把服务通知归到 message；只在标题严格命中支付服务名时放行，避免读成好友聊天。
-        if (!categoryAllowed && !(n.category == Notification.CATEGORY_MESSAGE &&
-                strictTitle(source, title)) && !(n.category == Notification.CATEGORY_SOCIAL &&
-                strictTitle(source, title))
+        if (!categoryAllowed && !(n.category in setOf(Notification.CATEGORY_MESSAGE, Notification.CATEGORY_SOCIAL) &&
+                (familyTitle || strictTitle(source, title)))
         ) return Result("跳过会话或非支付通知类型")
         val body = visibleBody(n) ?: return Result("通知正文缺失或属于会话")
         val reference = referenceLabel.findAll(body).map { it.groupValues[1] }.distinct().singleOrNull()
             ?.let { PaymentReceiptRules.identityKey(source, "id:$it") }
         val combined = compact("$title " + referenceLabel.replace(body, " "))
         if (combined.length > 360 || combined.any { it == '\u0000' }) return Result("通知正文超限")
+        if (source == PaymentSource.ALIPAY && AlipayFamily.contains(combined)) {
+            if (n.extras.containsKey(Notification.EXTRA_TEXT_LINES)) return Result("亲情卡多条通知不合并")
+            return AlipayFamily.parse(compact(title), compact(referenceLabel.replace(body, " ")), reference)
+        }
         if (failure.any { it in combined }) return Result("命中失败、取消、待支付或验证码")
         val packetBody = compact(referenceLabel.replace(body," "))
         if ("红包" in packetBody && (credited.containsMatchIn(packetBody) || sentPacketMarkers.any { it in packetBody })) {

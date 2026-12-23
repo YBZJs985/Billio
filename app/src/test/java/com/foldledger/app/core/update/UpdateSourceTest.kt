@@ -12,6 +12,21 @@ import java.io.IOException
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class UpdateSourceTest {
+    @Test fun missedReleasesAreCompactDescendingAndExclusive() {
+        val notes = historyNotes("0.1.95", "0.1.98", "新增项目报销。长篇细节\n- 优化自动记账\n- 优化自动记账")
+        assertEquals(listOf("新增项目报销", "优化自动记账", "v0.1.97 · 优化应用更新与内测切换",
+            "v0.1.96 · 新增专款荷包与到期核销，优化权限指引"), notes.lines())
+        assertEquals("更新", historyNotes("0.1.97", "0.1.98", "更新"))
+        assertEquals("更新", historyNotes("0.1.98", "0.1.98", "更新"))
+        val releases = org.json.JSONArray("""[{"tag_name":"v0.1.99","body":"- 新增提醒"},
+            {"tag_name":"v0.1.100","body":"不显示","prerelease":true},
+            {"tag_name":"v0.1.101","body":"优化明细"},
+            {"tag_name":"v0.1.102","body":"不显示","draft":true}]""")
+        assertEquals("最新\nv0.1.101 · 优化明细\nv0.1.99 · 新增提醒",
+            historyNotes("0.1.98", "0.1.103", "最新", releases))
+        assertEquals(notes, historyNotes("0.1.95", "0.1.98", notes))
+    }
+
     private fun github(tag: String = "v0.1.97", file: String = "Billio.apk") = JSONObject("""
         {"tag_name":"$tag","body":"改进","html_url":"https://github.com/a/b/releases/tag/$tag",
         "assets":[{"name":"debug.apk"},{"name":"unsigned.apk"},

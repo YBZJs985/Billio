@@ -11,7 +11,8 @@ internal fun validPaymentDirection(pkg: String, rule: String, amount: Long, type
     if (type == TransactionType.EXPENSE) return true
     val source = PaymentSource.fromPackage(pkg) ?: return false
     return type == TransactionType.INCOME && amount > 0 &&
-        source in setOf(PaymentSource.WECHAT, PaymentSource.ALIPAY) && rule == source.packetRule()
+        (IncomeNotice.allowed(source, rule) ||
+            (source in setOf(PaymentSource.WECHAT, PaymentSource.ALIPAY) && rule == source.packetRule()))
 }
 
 internal enum class PaymentKind(val label: String, val ruleWord: String) {

@@ -1,0 +1,14 @@
+<resources>
+    <string name="widget_expense">Expense</string>
+    <string name="widget_income">Income</string>
+    <string name="widget_settings">Widget settings</string>
+    <string name="widget_today">Today’s spending</string>
+    <string name="widget_month">Today’s income</string>
+    <string name="widget_count">Entries today</string>
+    <string name="widget_private">••••</string>
+    <string name="widget_short">Quick entry</string>
+    <string name="widget_square">Quick log</string>
+    <string name="widget_wide">Income and expenses</string>
+    <string name="widget_panel">Ledger overview</string>
+    <string name="widget_pending">Pending</string>
+</resources>

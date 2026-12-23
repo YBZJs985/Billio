@@ -46,7 +46,9 @@ internal class PaymentRecognitionEngine(
         // TransactionType is the ledger direction. PaymentKind is only a classifier hint:
         // a bank/merchant notice may label the same transfer as a purchase.
         val scope = "${s.detectedType}:${s.accountKey.orEmpty()}"
-        val trade = s.reference?.let { PaymentReceiptRules.identityKey(source, "trade:$scope:$it") }
+        // Only a labelled Idle Fish order ID is shared by the seller and wallet notifications.
+        val tradeSource = if (s.ruleId == IncomeNotice.SALE) PaymentSource.MERCHANT_APP else source
+        val trade = s.reference?.let { PaymentReceiptRules.identityKey(tradeSource, "trade:$scope:$it") }
         val event = PaymentReceiptRules.identityKey(source, "event:$scope:${s.dedupKey}:${trade.orEmpty()}")
         val session = s.sessionKey?.let { PaymentReceiptRules.identityKey(source, "flow:$it") }
         val sameTrade = trade?.let { rows.byTrade(it) }
@@ -83,7 +85,7 @@ internal class PaymentRecognitionEngine(
         // 有多个候选时仍走下面的“疑似重复 · 等待核对”，绝不按时间远近猜测归属。
         val bankPkg = PaymentSource.BANK_CARD.packageName
         val merchantPkg = PaymentSource.MERCHANT_APP.packageName
-        if (s.sourcePackage == bankPkg && s.merchant == null) {
+        if (s.detectedType == TransactionType.EXPENSE && s.sourcePackage == bankPkg && s.merchant == null) {
             val target = possible.singleOrNull {
                 it.sourcePackage == merchantPkg && it.status == PendingAutoRecordStatus.PENDING &&
                     it.linkedId == null && it.merchant != null
@@ -98,7 +100,7 @@ internal class PaymentRecognitionEngine(
                 return@withTransaction Decision(Reason.MATCH, merged)
             }
         }
-        if (s.sourcePackage == merchantPkg && s.merchant != null) {
+        if (s.detectedType == TransactionType.EXPENSE && s.sourcePackage == merchantPkg && s.merchant != null) {
             val target = possible.singleOrNull {
                 it.sourcePackage == bankPkg && it.status == PendingAutoRecordStatus.PENDING &&
                     it.linkedId == null && it.merchant == null && it.possibleId == null

@@ -65,6 +65,25 @@ class AssetIntegrationTest {
         database.close()
     }
 
+    @Test fun deletingTransferReversesBothBalancesAndFeeOnce() = runTest {
+        val from = bank()
+        val to = assetRepo.createAccount("钱包", AssetAccountKind.BANK_CARD, 300)
+        val id = assetRepo.recordTransfer(from, to, 2000, 15)
+        val row = requireNotNull(database.assetAccountDao().transferById(id))
+        val changed = assetRepo.snapshot().accounts.associate { it.account.id to it.currentBalanceMinor }
+        assertEquals(97985L, changed[from])
+        assertEquals(2300L, changed[to])
+        assertTrue(runCatching { assetRepo.deleteTransfer(row.copy(amountMinor = 300)) }.isFailure)
+        assetRepo.deleteTransfer(row)
+        assertTrue(runCatching { assetRepo.deleteTransfer(row) }.isFailure)
+        val after = assetRepo.snapshot().accounts.associate { it.account.id to it.currentBalanceMinor }
+        assertEquals(100000L, after[from])
+        assertEquals(300L, after[to])
+        assertTrue(stats().isEmpty())
+        assertTrue(!row.copy(transferKind = TransferKind.CREDIT_REPAYMENT).canDeleteIndividually)
+        assertTrue(!row.copy(originKey = "qianji:1:a").canDeleteIndividually)
+    }
+
     private val due = LocalDate.of(2026, 1, 31)
     private val engine get() = Repayments(database) { nowMs }
     private suspend fun bank() = assetRepo.createAccount("建设银行", AssetAccountKind.BANK_CARD, 100000)

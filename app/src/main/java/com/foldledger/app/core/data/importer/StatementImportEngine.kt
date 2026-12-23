@@ -20,11 +20,11 @@ class LocalStatementParser(
     private val existingCategoriesProvider: () -> List<CategoryEntity> = { emptyList() }
 ) : StatementParser {
     override val sourceId: String = "foldledger_local_universal"
-    override val displayName: String = "钱迹 / 小黑记账 / 通用表格解析器"
+    override val displayName: String = "钱迹 / 小星记账 / 小黑记账 / 通用表格解析器"
 
     override fun supports(fileName: String, headerSample: String): Boolean {
         val lowerName = fileName.trim().lowercase(Locale.ROOT)
-        return lowerName.endsWith(".xlsx") || lowerName.endsWith(".csv") || headerSample.contains("金额")
+        return lowerName.endsWith(".xls") || lowerName.endsWith(".xlsx") || lowerName.endsWith(".csv") || headerSample.contains("金额")
     }
 
     override suspend fun parse(inputStream: InputStream, fileName: String): ImportPreviewResult {
@@ -138,12 +138,17 @@ object StatementImportEngine {
         val fileSha256 = sha256Hex(bytes)
         val isSameFilePreviouslyImported = fileSha256 in committedFileSha256s
         val sheet = SpreadsheetReader.read(bytes, fileName)
-        val detected = ImportColumnMapper.detectProfileAndMapping(sheet.headers)
-        val mapping = overrideMapping ?: detected.mapping
+        val xiaoxing = sheet.isXiaoxing
+        val detected = when {
+            xiaoxing -> Xiaoxing.mapping
+            sheet.splitLedger -> DetectedImportMapping("多工作表", ImportColumnMapper.detectProfileAndMapping(sheet.headers).mapping)
+            else -> ImportColumnMapper.detectProfileAndMapping(sheet.headers)
+        }
+        val mapping = if (xiaoxing) detected.mapping else overrideMapping ?: detected.mapping
 
         val payment = detected.sourceApp in paymentSources
         val packetRows = hashSetOf<Int>()
-        val signedColumn = mapping.signedBankAmount && mapping.typeCol == null && sheet.rows.any { row ->
+        val signedColumn = (mapping.signedBankAmount || !payment) && mapping.typeCol == null && sheet.rows.any { row ->
             row.cells.getOrNull(mapping.amountCol ?: -1)?.trim()?.startsWith("-") == true
         }
         val headers = sheet.headers.map { it.trim().replace(" ","") }
@@ -160,12 +165,12 @@ object StatementImportEngine {
             return start >= 0 || (times.getOrNull(-start - 1) ?: Long.MAX_VALUE) <= row.occurredAtEpochMs + 90_000
         }
         val existingExternalRefs = existingProjections.mapNotNull { it.externalRef?.trim()?.takeIf(String::isNotEmpty) }.toHashSet()
-        val qianji = if (detected.sourceApp == QianjiProfile.SOURCE) {
-            QianjiProfile(headers, existingFlowRefs, existingExternalRefs)
+        val qianji = if (detected.sourceApp in ledgerImportSources) {
+            QianjiProfile(headers, existingFlowRefs, existingExternalRefs, detected.sourceApp)
         } else null
         // Distinct QianJi IDs can represent identical purchases. Keep cross-source checks.
         val comparable = if (qianji == null) existingProjections else existingProjections.filterNot {
-            it.sourceApp == QianjiProfile.SOURCE && !it.externalRef.isNullOrBlank()
+            it.sourceApp == detected.sourceApp && !it.externalRef.isNullOrBlank()
         }
         val existingFingerprints = comparable.mapNotNull { it.dedupFingerprint?.trim()?.takeIf(String::isNotEmpty) }.toHashSet()
         val existingDbKeys = comparable.map {
@@ -181,12 +186,22 @@ object StatementImportEngine {
                     rowIndex = 1,
                     issueType = ImportIssueType.EMPTY_REQUIRED_FIELD,
                     rawSummary = sheet.headers.joinToString(" | ").take(60),
-                    reason = "缺少必要的日期、金额或类型列映射，请检查字段映射"
+                    reason = "请选择日期、金额和收支方向"
                 )
             )
         } else {
             for (row in sheet.rows) {
                 val cells = row.cells
+                if (sheet.splitLedger && (cells[1] !in setOf("支出", "收入") ||
+                        cells[8].uppercase() !in setOf("", "人民币", "CNY", "RMB"))) {
+                    issues += ImportRowIssue(row.rowNumber, ImportIssueType.UNSUPPORTED_TYPE, "",
+                        "「${cells[9]}」工作表为非收支记录、方向冲突或非人民币，未导入")
+                    continue
+                }
+                if (xiaoxing && cells[14].isNotBlank()) {
+                    issues += ImportRowIssue(row.rowNumber, ImportIssueType.UNSUPPORTED_TYPE, "", cells[14])
+                    continue
+                }
                 val rawDate = mapping.dateCol?.let { cells.getOrElse(it) { "" } }.orEmpty().trim()
                 val rawTime = mapping.timeCol?.let { cells.getOrElse(it) { "" } }.orEmpty().trim()
                 val combinedDateTime = if (rawTime.isNotEmpty() && !rawDate.contains(':')) "$rawDate $rawTime" else rawDate
@@ -207,10 +222,17 @@ object StatementImportEngine {
                 val kind = cells.getOrNull(kindCol).orEmpty().trim()
                 val packet = payment && PaymentStatus.packet(kind)
                 val direction = if (packet) PaymentStatus.packetDirection(state) else ""
-                val rawTypeText = mapping.typeCol?.let { cells.getOrElse(it) { "" } }.orEmpty().trim().let {
+                val typeCell = mapping.typeCol?.let { cells.getOrElse(it) { "" } }.orEmpty().trim().let {
                     if (packet && (it.isBlank() || mapping.typeCol == kindCol)) direction else it
                 }
                 val rawAmountText = mapping.amountCol?.let { cells.getOrElse(it) { "" } }.orEmpty().trim()
+                val rawTypeText = when {
+                    sheet.splitLedger -> cells[1]
+                    payment || qianji != null || mapping.typeCol != null -> typeCell
+                    mapping.direction == ImportDirection.EXPENSE -> "支出"
+                    mapping.direction == ImportDirection.INCOME -> "收入"
+                    else -> typeCell
+                }
                 val detail = if (payment) description.mapNotNull { cells.getOrNull(it) }
                     .map(String::trim).filterNot { it in setOf("", "/", "-", "无") }.distinct() else emptyList()
                 if (payment) {
@@ -231,7 +253,7 @@ object StatementImportEngine {
                         continue
                     }
                 }
-                val parsedAmountSigned = parseYuanSignedToMinor(rawAmountText, (payment || qianji != null) && sheet.format == ImportFileFormat.XLSX)
+                val parsedAmountSigned = parseYuanSignedToMinor(rawAmountText, (payment || qianji != null) && sheet.format != ImportFileFormat.CSV)
                 if (parsedAmountSigned == null || parsedAmountSigned == Long.MIN_VALUE || (payment && parsedAmountSigned == 0L)) {
                     issues.add(
                         ImportRowIssue(
@@ -253,6 +275,14 @@ object StatementImportEngine {
                     if (rawTypeText == "转账" || rawTypeText == "还款") continue
                 }
 
+                // Many exports store both income and expenses as positive absolute amounts.
+                // A blank direction never means income unless the sign convention is known.
+                if (!payment && rawTypeText.isBlank() && (mapping.typeCol != null ||
+                        (mapping.direction != ImportDirection.SIGNED && !signedColumn && !rawAmountText.startsWith("+")))) {
+                    issues += ImportRowIssue(row.rowNumber, ImportIssueType.EMPTY_REQUIRED_FIELD, "",
+                        "无法判断收支方向，请选择支出、收入或对应的收支列")
+                    continue
+                }
                 val refundOriginalRef = mapping.refundOriginalRefCol?.let { cells.getOrElse(it) { "" } }
                     ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 256 }
                 val explicitRefund = refundOriginalRef != null && rawTypeText.lowercase(Locale.ROOT) in setOf("退款", "refund")

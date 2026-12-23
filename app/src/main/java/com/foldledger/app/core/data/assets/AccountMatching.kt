@@ -10,7 +10,7 @@ private val bankAliases = mapOf("建设银行" to "建行", "招商银行" to "�
     "华夏银行" to "华夏", "微信分付" to "分付")
 
 internal fun AssetAccountEntity.canMatchPayments(): Boolean = !isArchived &&
-    (!note.startsWith(QIANJI_ACCOUNT_NOTE) || includeInNetWorth || !autoMatchKeywords.isNullOrBlank())
+    (!(note.startsWith(QIANJI_ACCOUNT_NOTE) || note.startsWith(XIAOXING_ACCOUNT_NOTE)) || includeInNetWorth || !autoMatchKeywords.isNullOrBlank())
 
 internal fun matchingAccounts(accounts: List<AssetAccountEntity>, raw: String): List<AssetAccountEntity> {
     val text = raw.filterNot(Char::isWhitespace)

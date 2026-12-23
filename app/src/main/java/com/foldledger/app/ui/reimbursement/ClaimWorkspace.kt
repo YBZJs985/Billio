@@ -1,0 +1,271 @@
+package com.foldledger.app.ui.reimbursement
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import com.foldledger.app.core.designsystem.FoldLedgerWorkspaceTokens as Shape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.foldledger.app.core.designsystem.FoldLedgerColors as C
+import com.foldledger.app.core.reimbursement.*
+import com.foldledger.app.ui.components.*
+import kotlinx.coroutines.launch
+
+import androidx.compose.foundation.lazy.items
+import com.foldledger.app.core.adaptive.AdaptiveLayoutSpec
+import com.foldledger.app.core.adaptive.LocalizedCutoutClearance
+import com.foldledger.app.ui.insights.InsightWorkspace
+import com.foldledger.app.ui.ledger.TransactionIconBadge
+import com.foldledger.app.ui.runway.FeatureControl
+import java.time.LocalDate
+
+@Composable
+internal fun ClaimCard(open: () -> Unit) {
+    val data = LocalClaims.current
+    val pending = data.lines.filter { it.record.status == PENDING }
+    val sent = data.lines.filter { it.record.status == SUBMITTED }
+    val empty = data.active.isEmpty() && pending.isEmpty() && sent.isEmpty()
+    Column(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 12.dp, vertical = 16.dp),
+        Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label("项目报销", Modifier.weight(1f), 17, true)
+            Label(if (empty) "暂无待报销  ›" else "${data.active.size} 个进行中项目  ›")
+        }
+        if (!empty) Label("待报销 ${pending.size} 笔 · ${pending.sumClaims().yuan()}" +
+            if (sent.isEmpty()) "" else " · 已提交 ${sent.sumClaims().yuan()} 待打款")
+    }
+}
+
+@Composable
+private fun Summary(project: ClaimProject?, lines: List<ClaimLine>, category: Long?, filter: (Long?) -> Unit) {
+    val pending = lines.filter { it.record.status == PENDING }
+    Paper {
+        Label("待报销")
+        Label(pending.sumClaims().yuan(), size = 30, bold = true)
+        Row(Modifier.fillMaxWidth()) {
+            states.forEach { (id, label) ->
+                Column(Modifier.weight(1f)) {
+                    Label(label, size = 12)
+                    Label(if (id == PENDING) "${pending.size} 笔" else lines.filter { it.record.status == id }.sumClaims().yuan(),
+                        size = 14, bold = true)
+                }
+            }
+        }
+        project?.budget?.let { limit ->
+            val used = lines.map { it.cost }.totalMinor()
+            val fraction = used.toFloat() / limit
+            Label("已发生报销 ${used.yuan()} / 预算 ${limit.yuan()}", size = 12)
+            Box(Modifier.fillMaxWidth().height(5.dp).clip(Shape.PillShape).background(C.SubtleDivider)) {
+                Spacer(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f))
+                    .background(if (fraction > .8f) C.CostWarnAmber else C.AccentYellow))
+            }
+        }
+        if (lines.isNotEmpty()) {
+            Rule()
+            Strip {
+                lines.groupBy { it.category }.toList().sortedByDescending { it.second.sumClaims() }.forEach { (cat, items) ->
+                    Pill("${cat.name} ${items.sumClaims().yuan()}", category == cat.id) { filter(cat.id.takeUnless { category == it }) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Detail(line: ClaimLine, multiple: Boolean, checked: Boolean, select: () -> Unit, advance: () -> Unit) {
+    val row = line.record
+    Row(Modifier.fillMaxWidth().clickable(onClick = select).padding(vertical = 6.dp),
+        Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        if (multiple) Pill(if (checked) "✓" else "○", checked, click = select)
+        else TransactionIconBadge(line.bill.customIconValue?.let {
+            com.foldledger.app.core.data.DisplayIcon(line.bill.customIconType.orEmpty(), it)
+        }, 36.dp) {
+            Box(Modifier.size(36.dp).background(C.AccentYellow.copy(alpha = .2f), Shape.BadgeShape),
+                contentAlignment = Alignment.Center) { Label(line.category.name.take(1), size = 16, bold = true) }
+        }
+        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+            Label(line.title, size = 15, bold = true)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (line.overdue(LocalDate.now())) Label("● ", size = 10, color = C.CostWarnAmber)
+                Label(listOfNotNull(line.date.toString(), line.project?.name).joinToString(" · "), size = 12)
+            }
+            Strip {
+                Label(line.category.name, Modifier.background(C.AccentYellow.copy(alpha = .16f),
+                    Shape.ChipShape).padding(horizontal = 8.dp, vertical = 2.dp), 11)
+                if (row.receipt != "NONE") Label(receipts.getValue(row.receipt), size = 11)
+                if (row.paths().isNotEmpty()) Label("▧ ${row.paths().size}", size = 11)
+            }
+            if (line.amount != line.cost) Label("实报 ${line.amount.yuan()} · 自费 ${line.own.yuan()}", size = 11)
+        }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Label(line.cost.yuan(), size = 16, bold = true)
+            Pill(states.getValue(row.status), row.status == SUBMITTED, click = if (multiple) select else advance)
+        }
+    }
+    Rule()
+}
+
+@Composable
+internal fun ClaimWorkspace(spec: AdaptiveLayoutSpec, clearance: LocalizedCutoutClearance, back: () -> Unit) {
+    val data = LocalClaims.current
+    var settings by rememberSaveable { mutableStateOf(false) }
+    var projectId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var category by rememberSaveable { mutableStateOf<Long?>(null) }
+    var index by rememberSaveable { mutableIntStateOf(0) }
+    val project = data.data.projects.find { it.id == projectId }
+    val lines = data.lines.filter { project == null || it.record.projectId == project.id }
+    LaunchedEffect(data.data.categories, project) {
+        if (category != null && data.data.categories.none { it.id == category }) category = null
+        if (project == null) projectId = null
+    }
+    val status = states.keys.elementAtOrNull(index)
+    val visible = lines.filter { (category == null || it.category.id == category) && (status == null || it.record.status == status) }
+    var multi by rememberSaveable { mutableStateOf(false) }
+    var ids by remember(projectId, category, index) { mutableStateOf(setOf<Long>()) }
+    val selected = visible.filter { it.id in ids }
+    var form by remember { mutableStateOf<ClaimProject?>(null) }
+    var history by rememberSaveable { mutableStateOf(false) }
+    var copy by rememberSaveable { mutableStateOf(false) }
+    var editor by remember { mutableStateOf<ClaimLine?>(null) }
+    var settle by remember { mutableStateOf(listOf<ClaimLine>()) }
+    val action = claimAction()
+    val context = LocalContext.current
+    fun clear() { ids = emptySet(); multi = false }
+    val close = { if (settings) settings = false else if (multi) clear() else back() }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+            key(settings) {
+                InsightWorkspace(spec.copy(isDualPane = false), clearance, if (settings) "项目报销设置" else "项目报销",
+                    close, headerAction = {
+                        if (!settings) FeatureControl("报销设置", "settings", { settings = true })
+                    }, overview = {
+                        if (settings) {
+                            item { Paper { ClaimSwitches() } }
+                            item { Paper {
+                                Strip {
+                                    Label("项目管理", size = 16, bold = true)
+                                    Pill("＋ 新建") { form = ClaimProject(name = "") }
+                                }
+                                data.data.projects.forEach { row ->
+                                    Rule()
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Label(row.name + when { row.pinned -> " · 默认"; row.archived -> " · 已归档"; else -> "" },
+                                            Modifier.weight(1f).clickable { projectId = row.id; category = null; index = 3; settings = false }, 14, true)
+                                        Pill("编辑") { form = row }
+                                    }
+                                }
+                            } }
+                            item { CategoryManager() }
+                        } else {
+                            item { ProjectPicker(project?.id, true) { projectId = it; category = null } }
+                            item { Summary(project, lines, category) { category = it } }
+                            item {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    LiquidGlassSegmentedControl(states.values.toList() + "全部", index, { index = it }, Modifier.fillMaxWidth())
+                                    Strip {
+                                        Pill("一键复制") { copy = true }
+                                        Pill(if (multi) "完成" else "多选", multi) { if (multi) clear() else multi = true }
+                                        if (data.data.prefs.enabled) Pill("＋ 从历史订单转入") { history = true }
+                                    }
+                                }
+                            }
+                            if (visible.isEmpty()) item { Label("暂无符合条件的报销单", Modifier.padding(12.dp)) }
+                            items(visible, key = { it.id }) { line ->
+                                Detail(line, multi, line.id in ids, {
+                                    if (multi) ids = if (line.id in ids) ids - line.id else ids + line.id else editor = line
+                                }) {
+                                    when (line.record.status) {
+                                        PENDING -> action { change(listOf(line.record), SUBMITTED) }
+                                        SUBMITTED -> settle = listOf(line)
+                                        else -> editor = line
+                                    }
+                                }
+                            }
+                        }
+                    }, details = {})
+            }
+        }
+        if (multi && !settings) {
+            Column(Modifier.fillMaxWidth().background(C.PillSurface, Shape.CardShape)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(bottom = com.foldledger.app.ui.components.LocalFLBottomBarHeight.current)) {
+                Label("已选 ${selected.size} 笔 · ${selected.sumClaims().yuan()}", bold = true)
+                Strip {
+                    Pill("全选") { ids = visible.map { it.id }.toSet() }
+                    if (selected.isNotEmpty()) {
+                        if (selected.none { it.record.status == PAID }) {
+                            Pill("标记已提交") { action { change(selected.map { it.record }, SUBMITTED); clear() } }
+                            Pill("批量已报销", true) { settle = selected }
+                        }
+                        Pill("分享凭证") { action { ReceiptStore(context).share(context, selected.flatMap { it.record.paths() }) } }
+                    }
+                }
+            }
+        }
+    }
+    form?.let { ProjectForm(it, { form = null }) }
+    if (history) HistorySheet(project?.takeUnless { it.archived }?.id ?: data.pinned?.id, { history = false }) {
+        projectId = it; category = null; index = 0; history = false
+    }
+    if (copy) CopySheet(project, visible, lines.filter { it.record.status != PAID }) { copy = false }
+    editor?.let { ClaimEditor(it) { editor = null } }
+    if (settle.isNotEmpty()) SettleSheet(settle, { settle = emptyList() }) { settle = emptyList(); clear() }
+}
+
+@Composable
+private fun HistorySheet(initial: Long?, close: () -> Unit, done: (Long?) -> Unit) {
+    val repo = LocalClaimRepo.current ?: return
+    val data = LocalClaims.current
+    var project by rememberSaveable { mutableStateOf(initial) }
+    var word by rememberSaveable { mutableStateOf("") }
+    var limit by rememberSaveable(word) { mutableIntStateOf(40) }
+    var ids by remember { mutableStateOf(setOf<Long>()) }
+    val rows by produceState(emptyList<com.foldledger.app.core.database.entity.TransactionEntity>(), word, limit) {
+        value = repo.db.claimDao().candidates(word.trim(), limit)
+    }
+    val save = claimAction { done(project) }
+    FoldLedgerFormSheetOrDialog("从历史订单转入", confirmText = "转入 ${ids.size} 笔", onDismiss = close,
+        confirmEnabled = ids.isNotEmpty(), onConfirm = { save { mark(ids.toList(), project) } }) {
+        ProjectPicker(project) { project = it }
+        FoldLedgerInputField(word, { word = it }, placeholder = "搜索商户、备注或分类")
+        rows.forEach { tx ->
+            val date = java.time.Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            val title = tx.note.ifBlank { tx.merchant ?: data.names[tx.primaryCategoryId].orEmpty() }
+            FoldLedgerSelectionRow("$date  $title  ${tx.amountMinor.yuan()}", tx.id in ids,
+                { ids = if (it) ids + tx.id else ids - tx.id })
+        }
+        if (rows.size == limit) Pill("加载更早账单") { limit += 40 }
+    }
+}
+
+@Composable
+private fun CopySheet(project: ClaimProject?, filtered: List<ClaimLine>, open: List<ClaimLine>, close: () -> Unit) {
+    var all by rememberSaveable { mutableStateOf(false) }
+    var totals by rememberSaveable { mutableStateOf(true) }
+    var status by rememberSaveable { mutableStateOf(true) }
+    val rows = if (all) open else filtered
+    val context = LocalContext.current
+    fun copy(table: Boolean) {
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("报销清单", claimExport(rows, project, totals, status, table)))
+        close()
+    }
+    FoldLedgerFormSheetOrDialog("复制报销清单", confirmText = "复制文本", onConfirm = { copy(false) },
+        confirmEnabled = rows.isNotEmpty(), onDismiss = close) {
+        LiquidGlassSegmentedControl(listOf("当前筛选", "项目未结清"), if (all) 1 else 0, { all = it == 1 }, Modifier.fillMaxWidth())
+        FoldLedgerSelectionRow("文本附分类小计", totals, { totals = it })
+        FoldLedgerSelectionRow("附带状态", status, { status = it })
+        if (rows.isNotEmpty()) {
+            Pill("复制表格 · TSV", true) { copy(true) }
+            Label(claimExport(rows, project, totals, status))
+        } else Label("没有可复制的记录")
+    }
+}

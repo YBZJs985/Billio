@@ -120,10 +120,18 @@ internal object BankNoticeParser {
         RegexOption.IGNORE_CASE
     )
     private val tailRegex = Regex("""(?:尾号[为是\s*(\[]*(\d{4})|(?:卡号|账号)[^\d]{0,4}[0-9]{0,6}\*+(\d{4})|(?:账户|卡号|账号)[^\d]{0,6}(\d{4})(?!\d))""")
+    private const val NUMBER = """(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?"""
+    private const val UNIT = """(?:人民币|RMB|CNY)"""
+    // 招行的 App 和信用卡短信都可能写成“消费 12.34 人民币”。保留完整数字边界，
+    // 防止 1234 被截成 123，或把相邻的信用卡尾号当成交易金额。
     private val amountRegex = Regex(
-        """(?:(?:人民币|RMB|CNY|[¥￥])\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*元?|(?:消费|支出|扣款|付款|支付|刷卡|代扣|转出|缴费|金额)[^\d¥￥]{0,6}([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*元|([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2}|[0-9]+\.[0-9]{2})\s*元)""",
+        """(?<![\d.,+＋−-])(?:$UNIT|[¥￥])\s*($NUMBER)(?![\d.]|,\d)\s*元?""" +
+            """|(?:消费|支出|扣款|付款|支付|刷卡|代扣|转出|缴费|金额)[^\d¥￥+＋−-]{0,6}($NUMBER)\s*(?:元|$UNIT(?:元)?)""" +
+            """|(?<![\d.,+＋−-])((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.[0-9]{2})\s*元""",
         RegexOption.IGNORE_CASE
     )
+    private val suffix = Regex("""\d\s*$UNIT""", RegexOption.IGNORE_CASE)
+    private val unsafeSuffix = Regex("预授权|预扣|预计|将于|待确认|待付款|未付款|未消费|拟消费|尝试|不足|累计|合计|总计|共计|汇总|本月消费|本期消费|消费满|满额|可消费|美元|港元|日元|外币|元起|返还|退还|已退|拒绝|不成功|已失效|交易关闭|免单|广告|https?://")
 
     fun isSms(packageName: String) = packageName in smsPackages
 
@@ -157,30 +165,41 @@ internal object BankNoticeParser {
         val shortText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         val body = if (bigText.length >= shortText.length) bigText else shortText
         if (body.length !in 6..360) return "银行通知正文长度不在有效范围" to null
-        val evidence = parse(packageName, title, body) ?: return "未匹配单笔银行卡支出动账" to null
-        return "已匹配银行卡支出动账" to evidence
+        return analyze(packageName, title, body)
     }
 
-    fun parse(packageName: String, title: String, body: String): BankNoticeEvidence? {
-        if (!isBankNoticePackage(packageName)) return null
+    fun parse(packageName: String, title: String, body: String): BankNoticeEvidence? =
+        analyze(packageName, title, body).second
+
+    private fun analyze(packageName: String, title: String, body: String): Pair<String, BankNoticeEvidence?> {
+        if (!isBankNoticePackage(packageName)) return "非银行通知来源" to null
         val combined = "$title $body".replace('\n', ' ').replace('\r', ' ').trim()
-        if (combined.length < 6 || combined.length > 420) return null
+        if (combined.length < 6 || combined.length > 420) return "银行通知正文长度不在有效范围" to null
 
         // 1. 强排除验证码、入账、退款、失败、账单提醒、广告等非支出通知
-        if (excludeKeywords.any { combined.contains(it, ignoreCase = true) }) return null
+        if (excludeKeywords.any { combined.contains(it, ignoreCase = true) }) return "非支出或交易未完成" to null
 
         // 2. 短信通道必须明确携带银行标识（955xx 服务号、银行名称或银行卡/尾号特征），彻底过滤普通短信
         val isSms = packageName in smsPackages
         val resolvedBank = detectBankName(packageName, title, body)
         val hasCardMarker = combined.contains("尾号") || combined.contains("储蓄卡") ||
             combined.contains("借记卡") || combined.contains("信用卡") || combined.contains("银行卡")
-        if (isSms && resolvedBank == null && !hasCardMarker) return null
+        if (isSms && resolvedBank == null && !hasCardMarker) return "短信来源不明确" to null
 
         // 3. 必须命中支出动账关键词
-        if (expenseKeywords.none { combined.contains(it, ignoreCase = true) }) return null
+        if (expenseKeywords.none { combined.contains(it, ignoreCase = true) }) return "没有支出关键词" to null
 
         // 4. 剔除余额/额度数字片段后，在标题与正文中提取唯一消费金额
         val stripped = balanceSegmentRegex.replace(combined, " ")
+        val postfixed = suffix.containsMatchIn(stripped)
+        if (postfixed) {
+            if (unsafeSuffix.containsMatchIn(stripped)) return "非支出或交易未完成" to null
+            if (isSms && (resolvedBank == null || !hasCardMarker ||
+                    (title.removePrefix("+86").removePrefix("86") !in bankServiceNumbers.map { it.first } &&
+                        !(title in setOf("招商银行信用卡", "招商银行", "招行信用卡") && "【招商银行】" in body))))
+                return "短信来源不明确" to null
+            if (suffix.findAll(stripped).count() > 1 || amountRegex.findAll(stripped).count() > 1) return "存在多个消费金额" to null
+        }
         val amounts = amountRegex.findAll(stripped)
             .mapNotNull { m ->
                 val raw = m.groupValues.drop(1).firstOrNull { it.isNotBlank() } ?: return@mapNotNull null
@@ -188,13 +207,15 @@ internal object BankNoticeParser {
             }
             .distinct()
             .toList()
-        val minor = amounts.singleOrNull()?.takeIf { it > 0L } ?: return null
+        if (amounts.size > 1) return "存在多个消费金额" to null
+        val minor = amounts.singleOrNull()?.takeIf { it > 0L } ?: return "缺少有效金额" to null
 
         val cardTail = tailRegex.find(combined)?.let { m ->
             m.groupValues.drop(1).firstOrNull { it.isNotBlank() }
         }
         val viaThirdParty = thirdPartyKeywords.any { combined.contains(it, ignoreCase = true) }
-        return BankNoticeEvidence(
+        val format = if (postfixed) "币种后置" else "标准金额"
+        return "已匹配银行卡支出动账 · $format" to BankNoticeEvidence(
             amountMinor = minor,
             bankName = resolvedBank,
             cardTail = cardTail,
@@ -205,6 +226,16 @@ internal object BankNoticeParser {
                 PaymentSource.WECHAT.takeIf { "微信" in combined || "财付通" in combined }
             ).singleOrNull()?.packageName
         )
+    }
+
+    fun incomeChannel(pkg: String, title: String, body: String): String? {
+        val bank = if (isSms(pkg)) {
+            val number = title.removePrefix("+86").removePrefix("86")
+            bankServiceNumbers.firstOrNull { it.first == number }?.second
+        } else bankAppPackages[pkg]
+        if (bank == null) return null
+        val tail = tailRegex.find(body)?.groupValues?.drop(1)?.firstOrNull { it.length == 4 }
+        return if (tail == null) bank else "$bank 尾号$tail"
     }
 
     private fun detectBankName(packageName: String, title: String, body: String): String? {

@@ -177,7 +177,7 @@ class LedgerViewModel(
             (0..yearMonth.lengthOfMonth()).map { startOfDay(firstDay.plusDays(it.toLong())) },
             ranges.previousStartEpochMs, ranges.previousEndEpochMs
         ).map { data -> MonthDataSlice(monthKey, data.transactions, data.previousTotals, data.totals,
-            data.refundIds, data.refundMoney, data.netByBill, data.netExpense, data.linkedRefundIds) }
+            data.refundIds, data.refundMoney, data.netByBill, data.netExpense, data.linkedRefundIds, data.personalByBill) }
     }
 
     private val ledgerAssetSliceFlow: Flow<LedgerAssetSlice> = combine(
@@ -215,7 +215,7 @@ class LedgerViewModel(
             )
         }
         val filteredExpense = if (meta.activeLedgerId != 0L) {
-            filteredTxs.sumMinorOf { if (it.type == TransactionType.EXPENSE && it.includeInTotals) it.amountMinor else 0L }
+            filteredTxs.sumMinorOf { if (it.type == TransactionType.EXPENSE && it.includeInTotals) month.personalByBill[it.id] ?: it.amountMinor else 0L }
         } else {
             snapshots.getValue(TransactionType.EXPENSE).totalExpenseMinor
         }
@@ -239,9 +239,9 @@ class LedgerViewModel(
         MonthPresentation(
             month, categories,
             LedgerDataMapper.mapTransactionsToDayGroups(
-                filteredTxs, categories.byId, clock.zone, month.refundIds, month.netByBill, ledgerByTx, assetByTx, month.linkedRefundIds
+                filteredTxs, categories.byId, clock.zone, month.refundIds, month.netByBill, ledgerByTx, assetByTx, month.linkedRefundIds, month.personalByBill
             ),
-            LedgerDataMapper.buildExpenseBreakdown(filteredTxs, categories.byId),
+            LedgerDataMapper.buildExpenseBreakdown(filteredTxs.map { row -> month.netByBill[row.id]?.let { row.copy(amountMinor = it) } ?: row }.filter { it.amountMinor > 0 }, categories.byId),
             CalendarAggregator.buildMonthCalendar(month.key.toJavaYearMonth(), filteredTxs, categories.byId, null, clock.zone,
                 month.refundIds, month.netByBill, month.linkedRefundIds),
             snapshots,
@@ -328,7 +328,7 @@ class LedgerViewModel(
                 }.toMap()
                 StatsDetailPage(detail, page,
                     LedgerDataMapper.mapTransactionsToDayGroups(
-                        pageRows, categories.byId, clock.zone, refunds.creditIds, refunds.netByBill, ledgerByTx, assetByTx, refunds.linkedRefundIds
+                        pageRows, categories.byId, clock.zone, refunds.creditIds, refunds.netByBill, ledgerByTx, assetByTx, refunds.linkedRefundIds, refunds.personalByBill
                     ),
                     nextCursor = rows.getOrNull(STATS_PAGE_SIZE - 1)
                         ?.takeIf { rows.size > STATS_PAGE_SIZE }
@@ -428,7 +428,7 @@ class LedgerViewModel(
             meta.txAssetMap[tx.id]?.let { aid -> assetNameById[aid]?.let { name -> tx.id to (aid to name) } }
         }.toMap()
         SearchPresentation(scope, if (!scope.open || refunds == null) emptyList() else
-            LedgerDataMapper.mapTransactionsToDayGroups(rows, categories.byId, clock.zone, refunds.creditIds, refunds.netByBill, ledgerByTx, assetByTx, refunds.linkedRefundIds))
+            LedgerDataMapper.mapTransactionsToDayGroups(rows, categories.byId, clock.zone, refunds.creditIds, refunds.netByBill, ledgerByTx, assetByTx, refunds.linkedRefundIds, refunds.personalByBill))
     }.flowOn(Dispatchers.Default)
 
     private val interactionFlows = combine(
@@ -716,21 +716,38 @@ class LedgerViewModel(
         if (isEntryActive.value) setEntryActive(false)
     }
 
-    fun openNewEntry() {
+    fun openNewEntry() = openNewEntry(TransactionType.EXPENSE)
+
+    internal fun openNewEntry(type: TransactionType, suggestion: com.foldledger.app.widget.FrequentBill? = null) {
         lifecycleEntry = false
         val now = clock.millis()
         val state = uiState.value
-        val activeBook = state.books.firstOrNull { it.book.id == state.activeLedgerId }
+        val activeBook = state.books.firstOrNull { it.book.id == (suggestion?.book ?: state.activeLedgerId) }
             ?: state.books.firstOrNull { it.book.isDefault }
             ?: state.books.firstOrNull()
         val defaultAssetId = activeBook?.book?.defaultAssetId
             ?: state.assetPortfolio.accounts.firstOrNull { it.account.isDefault }?.account?.id
-        val scopedExpense = LedgerBookPresets.filterPreviewCategories(state.expenseCategories, activeBook)
-        val firstExpenseId = scopedExpense.firstOrNull()?.id ?: state.expenseCategories.firstOrNull()?.id ?: 1L
+        val categories = if (type == TransactionType.INCOME) state.incomeCategories else state.expenseCategories
+        val scoped = LedgerBookPresets.filterPreviewCategories(categories, activeBook)
+        val firstId = scoped.firstOrNull()?.id ?: categories.firstOrNull()?.id ?: 1L
+        if (suggestion != null) {
+            val tx = suggestion.transaction
+            val parent = scoped.firstOrNull { it.id == tx.primaryCategoryId } ?: return
+            if (activeBook?.book?.id != suggestion.book || isEntryActive.value) return
+            val child = parent.subCategoryIds.entries.firstOrNull { it.value == tx.subCategoryId }?.key
+            if (tx.subCategoryId != null && child == null) return
+            updateDraft(LedgerDataMapper.createEmptyDraft(type = type, primaryCategoryId = parent.id,
+                nowEpochMs = now, zoneId = clock.zone).copy(
+                amountDisplay = MoneyFormatter.formatEdit(tx.amountMinor), noteText = tx.note, merchant = tx.merchant,
+                selectedSubCategory = child, selectedSubCategoryId = tx.subCategoryId,
+                ledgerId = suggestion.book, assetId = suggestion.asset))
+            setEntryActive(true)
+            return
+        }
         updateDraft(
             LedgerDataMapper.createEmptyDraft(
-                type = TransactionType.EXPENSE,
-                primaryCategoryId = firstExpenseId,
+                type = type,
+                primaryCategoryId = firstId,
                 nowEpochMs = now,
                 zoneId = clock.zone
             ).copy(
@@ -739,6 +756,16 @@ class LedgerViewModel(
             )
         )
         setEntryActive(true)
+    }
+
+    internal fun openTransferEntry() {
+        openNewEntry()
+        val draft = draftState.value
+        val funds = uiState.value.assetPortfolio.accounts.map { it.account }.filter {
+            it.accountGroup == com.foldledger.app.core.database.entity.AccountGroup.FUND && !it.isArchived
+        }
+        val from = funds.firstOrNull { it.id == draft.assetId }?.id ?: funds.firstOrNull()?.id
+        updateDraft(draft.copy(transfer = true, transferFrom = from, transferTo = funds.firstOrNull { it.id != from }?.id))
     }
 
     fun openLifecycleEntry() {
@@ -864,7 +891,50 @@ class LedgerViewModel(
         )
     }
 
-    fun confirmEntry(submittedDraft: PreviewEntryDraft = draftState.value) {
+    internal val transferAvailable get() = !lifecycleEntry && assetAccountRepository != null
+
+    private fun saveTransfer(draft: PreviewEntryDraft, amount: Long, at: Long) {
+        val repo = assetAccountRepository ?: return
+        val from = draft.transferFrom
+        val to = draft.transferTo
+        val fee = if (draft.transferFee.isBlank()) 0L else MoneyFormatter.parseYuanToMinorOrNull(draft.transferFee)
+        val problem = when {
+            !transferAvailable || draft.editingTransactionId != null -> "请在新增记账时转账"
+            from == null || to == null -> "请选择转出和转入账户"
+            from == to -> "请选择两个不同的账户"
+            fee == null || fee < 0 || amount > Long.MAX_VALUE - fee -> "请核对转账金额和手续费"
+            else -> null
+        }
+        if (problem != null) { errorMessage.value = problem; return }
+        isSubmitting.value = true
+        errorMessage.value = null
+        viewModelScope.launch {
+            try {
+                repo.recordTransfer(requireNotNull(from), requireNotNull(to), amount, requireNotNull(fee), at, draft.noteText)
+                selectMonth(YearMonthKey.from(YearMonth.from(Instant.ofEpochMilli(at).atZone(clock.zone))))
+                if (uiState.value.activeLedgerId != 0L) selectActiveLedger(0L)
+                closeEntry()
+                savedEntries.tryEmit(false)
+                updateDraft(LedgerDataMapper.createEmptyDraft(type = TransactionType.EXPENSE,
+                    primaryCategoryId = uiState.value.expenseCategories.firstOrNull()?.id ?: 1L,
+                    nowEpochMs = clock.millis(), zoneId = clock.zone))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                errorMessage.value = error.message ?: "转账未保存"
+            } finally { isSubmitting.value = false }
+        }
+    }
+
+    private class ClaimReviewNeeded : Exception()
+    internal val claimEdit = MutableStateFlow<PreviewEntryDraft?>(null)
+    internal fun resolveClaimEdit(draft: PreviewEntryDraft?) {
+        val requested = claimEdit.value
+        claimEdit.value = null
+        if (draft != null && draft == requested) saveEntry(draft, true)
+    }
+    fun confirmEntry(submittedDraft: PreviewEntryDraft = draftState.value) = saveEntry(submittedDraft, false)
+    private fun saveEntry(submittedDraft: PreviewEntryDraft, reviewed: Boolean) {
         if (isSubmitting.value) return
 
         val resolvedDisplay = if (submittedDraft.pendingOperandReset) {
@@ -879,6 +949,10 @@ class LedgerViewModel(
             return
         }
 
+        if (submittedDraft.transfer) {
+            saveTransfer(submittedDraft, amountMinor, submittedDraft.occurredAtEpochMs ?: clock.millis())
+            return
+        }
         val stateSnapshot = uiState.value
         val categoryList = if (submittedDraft.type == TransactionType.EXPENSE) {
             stateSnapshot.expenseCategories
@@ -905,7 +979,13 @@ class LedgerViewModel(
             try {
                 val result = runCatching {
                     val save: suspend () -> Long? = {
+                        val db = (ledgerRepository as? com.foldledger.app.core.data.LocalLedgerRepository)?.database
                         val savedId = if (editingId != null) {
+                            if (!reviewed && db?.claimDao()?.find(editingId)?.actual != null &&
+                                (submittedDraft.type != TransactionType.EXPENSE || db.transactionDao().getById(editingId)?.amountMinor != amountMinor)) {
+                                claimEdit.value = submittedDraft
+                                throw ClaimReviewNeeded()
+                            }
                             ledgerRepository.updateTransaction(
                                 id = editingId,
                                 type = submittedDraft.type,
@@ -934,10 +1014,15 @@ class LedgerViewModel(
                             ledgerBookRepository?.bindTransaction(savedId, targetLedgerId)
                         }
                         assetAccountRepository?.bindTransaction(savedId, submittedDraft.assetId)
+                        if (editingId == null && submittedDraft.claim && submittedDraft.type == TransactionType.EXPENSE && db != null) {
+                            com.foldledger.app.core.reimbursement.ClaimRepository(db).mark(listOf(savedId), submittedDraft.claimProject,
+                                submittedDraft.claimCategory, submittedDraft.claimReceipt, submittedDraft.claimNote)
+                        }
                         if (editingId != null) null else savedId
                     }
                     if (assetAccountRepository == null) save() else assetAccountRepository.atomic(save)
                 }
+                if (result.exceptionOrNull() is ClaimReviewNeeded) return@launch
                 result.onSuccess { recordedId ->
                     (recordedId ?: editingId)?.let { changedBill.value = it to System.nanoTime() }
                     savedEntries.tryEmit(editingId != null)
@@ -1450,7 +1535,8 @@ class LedgerViewModel(
         val refundMoney: Long = 0L,
         val netByBill: Map<Long, Long> = emptyMap(),
         val netExpense: Long? = null,
-        val linkedRefundIds: Set<Long> = emptySet()
+        val linkedRefundIds: Set<Long> = emptySet(),
+        val personalByBill: Map<Long, Long> = emptyMap()
     )
 
     private data class DetailRequest(val scope: StatsDetailScope, val cursors: List<StatsDetailCursor?>)

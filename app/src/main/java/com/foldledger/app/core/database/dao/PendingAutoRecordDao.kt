@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface PendingAutoRecordDao {
+    @Query("SELECT COUNT(*) FROM pending_auto_records WHERE status='PENDING'")
+    suspend fun pendingCount(): Int
+
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(record: PendingAutoRecordEntity): Long

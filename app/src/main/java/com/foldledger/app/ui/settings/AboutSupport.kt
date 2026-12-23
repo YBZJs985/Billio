@@ -119,7 +119,7 @@ internal fun SupportAuthor(compact: Boolean) {
             trailing = { Icon(previewIcon(PreviewIconKey.CHEVRON_DOWN), null,
                 Modifier.size(16.dp).rotate(angle), tint = Ink.InkSecondary) },
             showChevron = false, showTopDivider = false)
-        AnimatedVisibility(expanded, enter = fadeIn(tween(Support.fade, 40)), exit = fadeOut(tween(Support.exit))) {
+        AnimatedVisibility(expanded, enter = fadeIn(tween(Support.fade, Support.fadeDelay)), exit = fadeOut(tween(Support.exit))) {
             val methods = listOf("微信", "支付宝")
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(reveal).onSizeChanged { contentHeight = it.height },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {

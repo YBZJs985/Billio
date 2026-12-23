@@ -30,7 +30,8 @@ internal class InvalidBeta : IOException()
 internal class MissingSource : IOException()
 internal class MissingApk : IOException()
 
-private suspend fun request(endpoint: String, body: JSONObject? = null) = runInterruptible(Dispatchers.IO) {
+private suspend fun request(endpoint: String, body: JSONObject? = null) = JSONObject(requestText(endpoint, body))
+private suspend fun requestText(endpoint: String, body: JSONObject? = null) = runInterruptible(Dispatchers.IO) {
     if (endpoint.isBlank()) throw MissingSource()
     withUpdateConnection(URL(endpoint)) { connection ->
         connection.useCaches = false
@@ -59,7 +60,7 @@ private suspend fun request(endpoint: String, body: JSONObject? = null) = runInt
                 output.write(buffer, 0, read)
             }
         }
-        JSONObject(output.toString("UTF-8"))
+        output.toString("UTF-8")
     }
 }
 
@@ -67,7 +68,10 @@ internal class GitHubReleaseUpdateSource(private val repo: String) : UpdateSourc
     override suspend fun check(currentVersionCode: Long): UpdateRelease? {
         if (!Regex("""[\w-]+/[\w.-]+""").matches(repo)) throw MissingSource()
         val json = request("https://api.github.com/repos/$repo/releases/latest")
-        return parseGithub(json, currentVersionCode, BuildConfig.VERSION_NAME)
+        val current = BuildConfig.VERSION_NAME.substringBefore("-")
+        return parseGithub(json, currentVersionCode, current)?.withHistory(current) {
+            org.json.JSONArray(requestText("https://api.github.com/repos/$repo/releases?per_page=50"))
+        }
     }
 }
 
@@ -107,9 +111,13 @@ internal fun parseGithub(json: JSONObject, current: Long, name: String): UpdateR
 }
 
 internal class PgyerProxyUpdateSource(private val endpoint: String, private val password: String) : UpdateSource {
-    override suspend fun check(currentVersionCode: Long) = parseProxy(request(endpoint, JSONObject()
-        .put("password", password).put("currentVersionName", BuildConfig.VERSION_NAME)
-        .put("currentVersionCode", currentVersionCode)), currentVersionCode)
+    override suspend fun check(currentVersionCode: Long): UpdateRelease? {
+        val json = request(endpoint, JSONObject().put("password", password).put("currentVersionName", BuildConfig.VERSION_NAME)
+            .put("currentVersionCode", currentVersionCode))
+        return parseProxy(json, currentVersionCode)?.withHistory(BuildConfig.VERSION_NAME.substringBefore("-")) {
+            json.optJSONArray("history") ?: org.json.JSONArray()
+        }
+    }
 }
 
 internal fun parseProxy(json: JSONObject, current: Long): UpdateRelease? {

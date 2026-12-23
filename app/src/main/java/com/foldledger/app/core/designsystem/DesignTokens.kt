@@ -415,6 +415,7 @@ internal object SupportTokens {
     val wechat = Color(0xFF07C160)
     val alipay = Color(0xFF1677FF)
     const val reveal = 320
+    const val fadeDelay = 40
     const val fade = 250
     const val exit = 120
 }

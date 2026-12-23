@@ -187,7 +187,8 @@ open class PaymentAccessibilityService : AccessibilityService() {
         try {
             val source = PaymentSource.MERCHANT_APP
             if (root.packageName?.toString() != pkg || root.windowId != event.windowId) return
-            val success = PaymentNodeAdapter.hasSuccessAnchor(root, source) || PaymentNodeAdapter.hasMerchantPaidAnchor(root)
+            val success = (if (platform in ShoppingReceipt.packages) PaymentNodeAdapter.hasShoppingAnchor(root)
+                else PaymentNodeAdapter.hasSuccessAnchor(root, source)) || PaymentNodeAdapter.hasMerchantPaidAnchor(root)
             val suspected = hint || (recording && state && !order && !success &&
                 !page.contains("chat",true) && PaymentNodeAdapter.hasDiagnosticOutcome(root,pkg))
             if (order && !success) {
@@ -738,7 +739,7 @@ open class PaymentAccessibilityService : AccessibilityService() {
                     "商户=" + (record.merchant ?: "未识别"),
                     "内容=" + (evidence.product ?: record.suggestedNote.substringBefore(" · ").ifBlank { "未识别" }),
                     "渠道=" + (record.paymentChannel ?: "未识别"),
-                    "金额=" + (record.amountMinor / 100.0),
+                    "金额=***",
                     "分类=" + category,
                     "备注=" + record.suggestedNote.ifBlank { "无" },
                     "模式=" + mode.name,

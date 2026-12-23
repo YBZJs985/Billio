@@ -36,13 +36,15 @@ data class LedgerMonthData(
     val refundMoney: Long = 0L,
     val netByBill: Map<Long, Long> = emptyMap(),
     val netExpense: Long? = null,
-    val linkedRefundIds: Set<Long> = emptySet()
+    val linkedRefundIds: Set<Long> = emptySet(),
+    val personalByBill: Map<Long, Long> = emptyMap()
 )
 
 data class SearchRefunds(
     val creditIds: Set<Long> = emptySet(),
     val netByBill: Map<Long, Long> = emptyMap(),
-    val linkedRefundIds: Set<Long> = emptySet()
+    val linkedRefundIds: Set<Long> = emptySet(),
+    val personalByBill: Map<Long, Long> = emptyMap()
 )
 
 interface LedgerRepository {

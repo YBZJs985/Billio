@@ -120,7 +120,7 @@ class ImportExecutionRepository(
                 return@withTransaction analysis to ImportCommitReport(0,analysis.totalDataRows,0,
                     analysis.candidates.size + analysis.skippedFlows,analysis.issues.size,0,0,0,0)
             }
-            if (analysis.sourceApp == QianjiProfile.SOURCE) {
+            if (analysis.sourceApp in ledgerImportSources) {
                 // CreateNew reuses exact parent/child names before inserting missing categories.
                 val mappings = analysis.categoryMappings.associate { (key) ->
                     key to CategoryMappingDecision.CreateNew(key.rawPrimaryCategory, key.rawSubCategory)
@@ -323,7 +323,7 @@ class ImportExecutionRepository(
             var importedExpenseMinor = 0L
             var importedIncomeMinor = 0L
 
-            val qianji = analysis.sourceApp == QianjiProfile.SOURCE
+            val qianji = analysis.sourceApp in ledgerImportSources
             val rowNumbers = arrayListOf<Int>()
             val importedIds = mutableMapOf<Int, Long>()
             val entitiesToInsert = ArrayList<TransactionEntity>(analysis.candidates.size)
@@ -531,14 +531,14 @@ class ImportExecutionRepository(
     }
 
     private fun editedSinceImport(batch: ImportBatchEntity, tx: TransactionEntity): Boolean =
-        (batch.sourceApp == QianjiProfile.SOURCE && tx.updatedAtEpochMs != tx.createdAtEpochMs) ||
+        (batch.sourceApp in ledgerImportSources && tx.updatedAtEpochMs != tx.createdAtEpochMs) ||
             (tx.importedBaselineHash != null && computeTransactionBaselineHash(tx) != tx.importedBaselineHash)
 
     suspend fun inspectBatchRollback(batchId: Long): BatchRollbackPreview? {
         val batch = importBatchDao.getById(batchId) ?: return null
         val rows = transactionDao.getByImportBatchId(batchId).filter { !it.isDeleted }
         val edited = ArrayList<EditedBatchTransactionSummary>()
-        val flows = if (batch.sourceApp == QianjiProfile.SOURCE)
+        val flows = if (batch.sourceApp in ledgerImportSources)
             database.assetAccountDao().countImportedFlows(flowPrefix(batchId)) else 0
         var untouched = flows
         for (tx in rows) {
@@ -596,7 +596,7 @@ class ImportExecutionRepository(
                     transactionDao.softDeleteByIds(toDeleteIds.subList(start, end), now)
                 }
             }
-            val flows = if (batch.sourceApp == QianjiProfile.SOURCE)
+            val flows = if (batch.sourceApp in ledgerImportSources)
                 database.assetAccountDao().rollbackImportedFlows(flowPrefix(batchId)) else 0
             importBatchDao.markRolledBack(
                 id = batchId,

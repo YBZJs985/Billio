@@ -63,7 +63,7 @@ internal class RunwayRepository(
 
     private fun observeLedger(today: LocalDate, zone: ZoneId) = db.invalidationTracker.createFlow(
         "transactions", "categories", "category_cost_profiles", "transaction_cost_tags",
-        "subscriptions", "subscription_renewals", "refund_links", "scheduled_transactions"
+        "subscriptions", "subscription_renewals", "refund_links", "claims", "claim_prefs", "scheduled_transactions"
     ).map {
         val dao = db.costInsightDao()
         val start = today.minusDays(RunwayEngine.HISTORY).atStartOfDay(zone).toInstant().toEpochMilli()

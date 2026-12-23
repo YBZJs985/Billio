@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import com.foldledger.app.core.reimbursement.*
+import com.foldledger.app.core.data.cost.*
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -584,6 +586,52 @@ class BackupRestoreAndCsvExportTest {
         assertTrue(targetDb.ledgerBookDao().getAllBooksOnce().isEmpty())
         assertTrue(targetDb.assetAccountDao().getAllAccountsOnce().isEmpty())
         assertTrue(targetDb.scheduledTransactionDao().getAllRulesOnce().isEmpty())
+    }
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun claimsCostAndBackupKeepIndependentReceiptAndIgnoreMissingFiles() = runTest {
+        val ledger = LocalLedgerRepository(sourceDb)
+        ledger.ensureDefaultCategoriesSeeded()
+        val cat = sourceDb.categoryDao().getAllOnce().first { it.name == "餐饮" }
+        val today = LocalDate.of(2026, 1, 20)
+        val epoch = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val id = ledger.recordTransaction(TransactionType.EXPENSE, 6850, cat.id, null, "盒饭", epoch)
+        val claims = ClaimRepository(sourceDb)
+        val project = claims.project(ClaimProject(name = "活动", pinned = true))
+        claims.mark(listOf(id), project)
+        val cost = LivingCostRepository(sourceDb, sourcePrefs)
+        suspend fun spent() = cost.observeReport(LivingCostPeriod.LAST_90_DAYS, null, null, today, ZoneOffset.UTC).first().actualTotalMinor
+        assertEquals(0L, spent())
+        claims.settings { it.copy(personal = true, netWorth = true) }
+        assertEquals(6850L, spent())
+        val store = ReceiptStore(context)
+        val image = android.graphics.Bitmap.createBitmap(24, 24, android.graphics.Bitmap.Config.ARGB_8888)
+        val name = java.util.UUID.randomUUID().toString() + ".jpg"
+        val dir = File(context.filesDir, "reimbursement_receipts").apply { mkdirs() }
+        File(dir, name).outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
+        val row = claims.snapshot().lines.single().record
+        claims.edit(row, project, row.categoryId, "HAS_RECEIPT", "测试", listOf(name, java.util.UUID.randomUUID().toString() + ".jpg"))
+        val fund = com.foldledger.app.core.data.assets.AssetAccountRepository(sourceDb).createAccount(
+            "招行", com.foldledger.app.core.database.entity.AssetAccountKind.BANK_CARD, 0)
+        claims.settle(claims.snapshot().lines, fund, listOf(5000))
+        assertEquals(1850L, spent())
+        claims.settings { it.copy(enabled = false) }
+        val bytes = BackupRestoreRepository(sourceDb, sourcePrefs, receipts = store).createBackupBytes()
+        store.discard(listOf(name))
+        BackupRestoreRepository(targetDb, targetPrefs, receipts = store).restoreFromBackup(bytes)
+        // Replace an existing paid batch with a restricted account FK, not just an empty database.
+        val first = ClaimRepository(targetDb).snapshot()
+        BackupRestoreRepository(targetDb, targetPrefs, receipts = store).restoreFromBackup(bytes)
+        store.discard(first.data.claims.single().paths())
+        val target = ClaimRepository(targetDb).snapshot()
+        assertEquals(claims.backup().prefs, target.data.prefs)
+        assertEquals(5000L, target.data.batches.single().total)
+        assertEquals(1850L, target.lines.single().own)
+        assertEquals("活动", target.pinned?.name)
+        val restored = target.data.claims.single().paths()
+        assertNotNull(store.thumb(restored.single()))
+        store.discard(restored)
     }
 
     private class FakePreferencesStore : UserPreferencesStore {

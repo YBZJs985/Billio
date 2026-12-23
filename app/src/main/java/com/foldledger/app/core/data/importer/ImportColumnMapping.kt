@@ -2,6 +2,10 @@ package com.foldledger.app.core.data.importer
 
 import java.util.Locale
 
+enum class ImportDirection(val label: String) {
+    EXPENSE("全部支出"), INCOME("全部收入"), SIGNED("按正负号")
+}
+
 data class ImportColumnMapping(
     val dateCol: Int? = null,
     val timeCol: Int? = null,
@@ -18,10 +22,11 @@ data class ImportColumnMapping(
     val splitDetailCol: Int? = null,
     val imageCols: List<Int> = emptyList(),
     val refundOriginalRefCol: Int? = null,
-    val signedBankAmount: Boolean = false
+    val signedBankAmount: Boolean = false,
+    val direction: ImportDirection? = null
 ) {
     val isReadyForImport: Boolean
-        get() = dateCol != null && amountCol != null && (typeCol != null || primaryCategoryCol != null || signedBankAmount)
+        get() = dateCol != null && amountCol != null && (typeCol != null || direction != null || primaryCategoryCol != null || signedBankAmount)
 }
 
 data class DetectedImportMapping(
@@ -90,8 +95,14 @@ object ImportColumnMapper {
         } else {
             null
         }
+        val fixed = when {
+            source != "通用表格" -> null
+            "支出金额" in normalized && "收入金额" !in normalized -> ImportDirection.EXPENSE
+            "收入金额" in normalized && "支出金额" !in normalized -> ImportDirection.INCOME
+            else -> null
+        }
         val typeCol = column(
-            normalized,
+            normalized.map { if (it.contains("统计") || it.contains("计入")) "" else it },
             listOf("收/支", "收支方向", "收支", "收支类型", "借贷标志", "收付标志", "资金方向", "借贷方向", "收付方向", "类型", "direction", "type", "交易类型")
         )
         val amountCol = column(
@@ -100,11 +111,11 @@ object ImportColumnMapper {
         )
         val primaryCol = column(
             normalized,
-            listOf("一级分类", "主分类", "分类", "交易分类", "类别", "category", "primary_category")
+            listOf("一级分类", "支出大类", "收入大类", "主分类", "分类", "交易分类", "类别", "category", "primary_category")
         )
         val subCol = column(
             normalized,
-            listOf("二级分类", "子分类", "子类", "细分", "subcategory", "sub_category")
+            listOf("二级分类", "支出小类", "收入小类", "子分类", "子类", "细分", "subcategory", "sub_category")
         )
         val noteCol = column(
             normalized,
@@ -135,6 +146,7 @@ object ImportColumnMapper {
                 dateCol = dateCol,
                 timeCol = timeCol?.takeIf { it != dateCol },
                 typeCol = typeCol,
+                direction = fixed.takeIf { typeCol == null },
                 signedBankAmount = source == "银行流水" && amountCol != null && normalized[amountCol].let { it.startsWith("交易金额") || it.startsWith("发生额") || it=="发生金额" },
                 amountCol = amountCol,
                 primaryCategoryCol = primaryCol,

@@ -15,7 +15,7 @@ import com.foldledger.app.core.data.importer.ImportColumnMapping
 import com.foldledger.app.core.data.importer.ImportExecutionPlan
 import com.foldledger.app.core.data.importer.ImportExecutionRepository
 import com.foldledger.app.core.data.importer.ImportAnalysisResult
-import com.foldledger.app.core.data.importer.QianjiProfile
+import com.foldledger.app.core.data.importer.ledgerImportSources
 import com.foldledger.app.core.data.importer.automaticImportSources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -190,7 +190,7 @@ class DataManagementViewModel(
                 }
             }.onSuccess { (analysis,report) ->
                 val showReport = analysis.issues.isNotEmpty() || analysis.suspectedDuplicateCount > 0 ||
-                    (analysis.sourceApp == QianjiProfile.SOURCE && report.importedCount > 0)
+                    (analysis.sourceApp in ledgerImportSources && report.importedCount > 0)
                 val message = when {
                     analysis.isSameFilePreviouslyImported && report.importedCount==0 -> "这份账单已导入，没有重复记账"
                     analysis.totalDataRows==0 -> "没有找到交易记录"

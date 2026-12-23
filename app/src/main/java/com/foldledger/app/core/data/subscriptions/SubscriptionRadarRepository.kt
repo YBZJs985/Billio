@@ -36,7 +36,7 @@ internal class SubscriptionRadarRepository(private val db: FoldLedgerDatabase) {
     private val refunds = RefundRepository(db)
 
     fun observe(today: LocalDate) = db.invalidationTracker.createFlow(
-        "subscriptions", "subscription_renewals", "subscription_usage_notes", "transactions", "refund_links"
+        "subscriptions", "subscription_renewals", "subscription_usage_notes", "transactions", "refund_links", "claims", "claim_prefs"
     ).map {
         db.withTransaction {
             val subscriptions = dao.subscriptions()

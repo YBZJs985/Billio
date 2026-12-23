@@ -13,6 +13,7 @@ import java.util.Locale
 import java.util.zip.ZipInputStream
 
 enum class ImportFileFormat {
+    XLS,
     XLSX,
     CSV
 }
@@ -27,7 +28,9 @@ data class RawTabularSheet(
     val detectedEncoding: String,
     val sheetName: String,
     val headers: List<String>,
-    val rows: List<RawTabularRow>
+    val rows: List<RawTabularRow>,
+    val isXiaoxing: Boolean = false,
+    val splitLedger: Boolean = false
 )
 
 /**
@@ -43,6 +46,7 @@ object SpreadsheetReader {
 
     fun read(bytes: ByteArray, fileName: String): RawTabularSheet {
         require(bytes.isNotEmpty()) { "文件内容为空" }
+        if (LegacyWorkbook.matches(bytes)) return Xiaoxing.read(bytes)
         val isZipMagic = bytes.size >= 4 &&
             bytes[0] == 0x50.toByte() &&
             bytes[1] == 0x4B.toByte() &&
@@ -87,6 +91,7 @@ object SpreadsheetReader {
 
     private fun readXlsx(bytes: ByteArray): RawTabularSheet {
         val zipEntries = HashMap<String, ByteArray>()
+        var unpacked = 0
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
@@ -97,7 +102,10 @@ object SpreadsheetReader {
                         normalizedName == "xl/_rels/workbook.xml.rels" ||
                         normalizedName.startsWith("xl/worksheets/")
                     ) {
-                        zipEntries[normalizedName] = readBoundedBytes(zis, MAX_ZIP_ENTRY_BYTES)
+                        val content = readBoundedBytes(zis, MAX_ZIP_ENTRY_BYTES)
+                        unpacked += content.size
+                        require(unpacked <= MAX_ZIP_ENTRY_BYTES * 2) { "工作簿解压后过大，请分批导入" }
+                        zipEntries[normalizedName] = content
                     }
                 }
                 zis.closeEntry()
@@ -107,7 +115,30 @@ object SpreadsheetReader {
 
         val sharedStrings = zipEntries["xl/sharedStrings.xml"]?.let(::parseSharedStrings).orEmpty()
         val relTargets = zipEntries["xl/_rels/workbook.xml.rels"]?.let(::parseWorkbookRels).orEmpty()
-        val firstSheetMeta = zipEntries["xl/workbook.xml"]?.let { parseFirstSheetMeta(it, relTargets) }
+        val sheets = zipEntries["xl/workbook.xml"]?.let { parseSheetMetadata(it, relTargets) }.orEmpty()
+        val firstSheetMeta = sheets.firstOrNull()
+        // Workbook order, sheet file numbers and visible sheet names are independent.
+        // Match the actual worksheet relationships, including a leading summary sheet.
+        if (sheets.any { it.first == "支出" || it.first == "收入" }) {
+            require(sheets.size <= 64 && sheets.map { it.second }.distinct().size == sheets.size) {
+                "工作表过多或引用重复，请检查原始文件"
+            }
+            val named = linkedMapOf<String, List<Map<Int, String>>>()
+            var rowCount = 0
+            for ((name, path) in sheets) {
+                val sheet = zipEntries[path] ?: error("找不到工作表「$name」")
+                val rows = parseWorksheetRows(sheet, sharedStrings)
+                rowCount += rows.size
+                require(rowCount <= MAX_ROWS && name !in named) { "工作表重名或行数过多" }
+                named[name] = rows.map { r -> r.cells.withIndex().associate { it.index to it.value } }
+            }
+            val split = "支出" in named && "收入" in named
+            if (split || Xiaoxing.recognizes(named)) {
+                require(!uses1904Calendar(zipEntries.getValue("xl/workbook.xml"))) { "暂不支持 1904 日期系统，请使用原始导出文件" }
+                if (!Xiaoxing.recognizes(named)) return splitLedger(named)
+                return Xiaoxing.normalize(named).copy(format = ImportFileFormat.XLSX, detectedEncoding = "UTF-8 (XLSX OOXML)")
+            }
+        }
         val sheetPath = firstSheetMeta?.second?.takeIf { it in zipEntries }
             ?: zipEntries.keys.filter { it.startsWith("xl/worksheets/") && it.endsWith(".xml") }
                 .minOrNull()
@@ -140,6 +171,36 @@ object SpreadsheetReader {
             headers = headers,
             rows = dataRows
         )
+    }
+
+    /** Generic, named sheets stay in the review wizard. Non-cashflow tabs never become income. */
+    private fun splitLedger(sheets: Map<String, List<Map<Int, String>>>): RawTabularSheet {
+        val headers = listOf("日期", "收支", "金额", "一级分类", "二级分类", "备注", "商家", "账本", "币种", "来源工作表")
+        val result = mutableListOf<RawTabularRow>()
+        for ((name, data) in sheets) {
+            if (data.isEmpty()) continue
+            val supported = name == "支出" || name == "收入"
+            val headerIndex = data.take(12).indexOfFirst { row -> row.values.any {
+                it.trim().substringBefore('(').substringBefore('（') in setOf("金额", name + "金额", "交易金额")
+            } }.coerceAtLeast(0)
+            val names = data[headerIndex].entries.associate { it.value.trim().substringBefore('(').substringBefore('（') to it.key }
+            for (row in data.drop(headerIndex + 1)) {
+                if (row.values.all(String::isBlank)) continue
+                fun value(vararg keys: String) = keys.firstNotNullOfOrNull { names[it]?.let(row::get) }.orEmpty().trim()
+                val original = value("收支", "收支方向", "收/支", "类型")
+                val direction = when {
+                    !supported -> "跳过$name"
+                    original.isNotEmpty() && original != name && original != name.take(1) -> "工作表与收支方向冲突"
+                    else -> name
+                }
+                val cells = listOf(value(name + "日期", "日期", "交易时间", "时间", "日期时间"), direction,
+                    value(name + "金额", "金额", "交易金额"), value(name + "大类", "一级分类", "分类", "类别"),
+                    value(name + "小类", "二级分类", "子分类"), value("备注", "说明"), value("商家", "商户"),
+                    value("账本"), value("币种"), name)
+                result += RawTabularRow(result.size + 2, cells)
+            }
+        }
+        return RawTabularSheet(ImportFileFormat.XLSX, "UTF-8 (XLSX OOXML)", "多工作表", headers, result, splitLedger = true)
     }
 
     private fun readCsv(bytes: ByteArray): RawTabularSheet {
@@ -330,10 +391,21 @@ object SpreadsheetReader {
         return map
     }
 
-    private fun parseFirstSheetMeta(
+    private fun uses1904Calendar(xml: ByteArray): Boolean {
+        val parser = createXmlParser(xml)
+        while (parser.next() != XmlPullParser.END_DOCUMENT) {
+            if (parser.eventType == XmlPullParser.START_TAG && localTag(parser) == "workbookPr") {
+                return parser.getAttributeValue(null, "date1904") in setOf("1", "true")
+            }
+        }
+        return false
+    }
+
+    private fun parseSheetMetadata(
         xmlBytes: ByteArray,
         relTargets: Map<String, String>
-    ): Pair<String, String>? {
+    ): List<Pair<String, String>> {
+        val result = mutableListOf<Pair<String, String>>()
         val parser = createXmlParser(xmlBytes)
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
@@ -343,12 +415,12 @@ object SpreadsheetReader {
                     val attrName = parser.getAttributeName(idx)
                     if (attrName == "id" || attrName.endsWith(":id")) parser.getAttributeValue(idx) else null
                 }
-                val target = relId?.let { relTargets[it] } ?: "xl/worksheets/sheet1.xml"
-                return name to target
+                val target = relId?.let { relTargets[it] } ?: "xl/worksheets/sheet${result.size + 1}.xml"
+                result += name.trim() to target
             }
             event = parser.next()
         }
-        return null
+        return result
     }
 
     private fun parseWorksheetRows(

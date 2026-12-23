@@ -568,7 +568,8 @@ internal fun HistoryFilterBatchOverlay(
     FoldLedgerRetainedOverlay(Unit.takeIf { showBatchDeleteConfirm && isBatchMode && selectedTxs.isNotEmpty() }) { _, open ->
         FoldLedgerDangerDialog(
             title = "删除已选 ${effectiveSelectedIds.size} 笔账单",
-            message = "删除后可通过底部提示条撤销恢复，统计汇总将同步更新。",
+            message = if (com.foldledger.app.ui.reimbursement.LocalClaims.current.lines.any { it.id in effectiveSelectedIds })
+                "将同时取消相关报销并撤回回款，撤销删除仅恢复原账单。" else "删除后可通过底部提示条撤销恢复，统计汇总将同步更新。",
             confirmText = "确认删除",
             cancelText = "取消",
             onConfirm = {

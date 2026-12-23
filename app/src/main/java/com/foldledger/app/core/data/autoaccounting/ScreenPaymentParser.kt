@@ -25,10 +25,11 @@ internal object ScreenPaymentParser {
             val tokens = fields.visibleTokens
             val transfer = strict.paymentKind() == PaymentKind.TRANSFER ||
                 tokens.any { it.startsWith("转账金额") || it.startsWith("转账给") }
-            return if (transfer) strict.copy(
+            val parsed = if (transfer) strict.copy(
                 ruleId = if (strict.paymentKind() == PaymentKind.TRANSFER) strict.ruleId else "screen-transfer-out-v1",
                 merchant = TransferRecipient.screen(tokens) ?: if (source == PaymentSource.WECHAT) "微信转账" else "支付宝转账"
             ) else strict.copy(product = MerchantReceipts.product(tokens).takeIf { strict.paymentKind() == PaymentKind.MERCHANT })
+            return AlipayFamily.screen(parsed, tokens)
         }
         val directSession = session ?: visit?.takeIf {
             source == PaymentSource.ALIPAY && (it.checkout || it.verifiedReturn) &&
@@ -38,6 +39,7 @@ internal object ScreenPaymentParser {
             source, fields, now, ZoneId.systemDefault(), directSession, visit?.outgoing,
             allowMissingAmount = true, trace = log
         )?.let { if (it.paymentKind() == PaymentKind.MERCHANT) it.copy(product = MerchantReceipts.product(fields.visibleTokens)) else it }
+            ?.let { AlipayFamily.screen(it, fields.visibleTokens) }
     }
 
 }

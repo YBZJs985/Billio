@@ -934,7 +934,11 @@ fun RedesignTransactionRow(
                     maxLines = 3
                 )
                 // 某笔支出账单发生退款时，同一账单行同时展示原支出数字与绿色退款收入数字
-                if (refundedMinor > 0L) {
+                val claim = com.foldledger.app.ui.reimbursement.LocalClaims.current.byId[item.id]
+                if (claim != null) {
+                    Text(com.foldledger.app.core.reimbursement.states.getValue(claim.record.status),
+                        color = RedesignTokens.InkSecondary, fontSize = 12.sp)
+                } else if (refundedMinor > 0L) {
                     Text(
                         text = "+${MoneyFormatter.formatDisplay(refundedMinor, false)}",
                         style = TextStyle(

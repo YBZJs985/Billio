@@ -224,6 +224,7 @@ internal class LedgerActions(private val db: FoldLedgerDatabase, private val now
         val rows=db.transactionDao().getByIds(last.transactionIds)
         val id=target ?: if (e.match.isEmpty()) last.transactionIds.last() else rows.singleOrNull { it.note==e.match && it.amountMinor==e.previous }?.id
         val row=rows.singleOrNull { it.id==id && !it.isDeleted } ?: throw Clarify("刚才那组账单里没找到唯一匹配的一笔。")
+        ensure(db.claimDao().find(row.id) == null, "报销账单请在账单详情里修改或撤销。")
         ensure(stamp(row) in last.editStamps && row.source==TransactionSource.MANUAL &&
             db.subscriptionDao().renewalForTransaction(row.id)==null && db.lifecycleDao().linksForBill(row.id).isEmpty() &&
             !refunds.hasActiveRefunds(row.id) && !refunds.isMarked(row.id),"这笔已变更或有关联，请打开账单核对。")

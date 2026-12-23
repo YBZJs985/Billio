@@ -19,5 +19,6 @@ open class FoldLedgerApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         appContainer = AppContainer(this)
+        com.foldledger.app.widget.WidgetUpdates.observe(this)
     }
 }

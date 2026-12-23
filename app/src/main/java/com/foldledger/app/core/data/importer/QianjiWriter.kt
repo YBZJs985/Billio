@@ -15,8 +15,9 @@ internal suspend fun FoldLedgerDatabase.writeQianjiLinks(
     val assets = assetAccountDao()
     val activeBooks = books.getAllBooksOnce().filterNot { it.isArchived }.associateBy { it.name }.toMutableMap()
     val accounts = assets.getAllAccountsOnce()
-    val imported = accounts.filter { it.note.startsWith(QIANJI_ACCOUNT_NOTE) && !it.isArchived }
-        .associateBy { it.note.removePrefix(QIANJI_ACCOUNT_NOTE) }.toMutableMap()
+    val prefix = if (analysis.sourceApp == Xiaoxing.SOURCE) XIAOXING_ACCOUNT_NOTE else QIANJI_ACCOUNT_NOTE
+    val imported = accounts.filter { it.note.startsWith(prefix) && !it.isArchived }
+        .associateBy { it.note.removePrefix(prefix) }.toMutableMap()
     var sort = (accounts.maxOfOrNull { it.sortOrder } ?: 0) + 1
     val creditNames = analysis.internalFlows.filter { it.kind == TransferKind.CREDIT_REPAYMENT }.map { it.to }.toSet()
     suspend fun account(name: String): Long {
@@ -39,7 +40,7 @@ internal suspend fun FoldLedgerDatabase.writeQianjiLinks(
             else -> AssetAccountKind.BANK_CARD
         }
         val row = AssetAccountEntity(
-            name = "钱迹 · $name", note = QIANJI_ACCOUNT_NOTE + name, kind = kind.name,
+            name = "${analysis.sourceApp} · $name", note = prefix + name, kind = kind.name,
             accountGroup = if (credit) AccountGroup.CREDIT else AccountGroup.FUND,
             iconKey = kind.defaultIconKey, colorToken = kind.defaultColorToken, sortOrder = sort++,
             includeInNetWorth = false, createdAtEpochMs = now, updatedAtEpochMs = now

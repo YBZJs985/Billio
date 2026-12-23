@@ -27,7 +27,7 @@ import java.time.ZoneId
  * 基于本地 Room 数据库的离线仓储实现。
  */
 class LocalLedgerRepository(
-    private val database: FoldLedgerDatabase,
+    internal val database: FoldLedgerDatabase,
     private val clock: () -> Long = System::currentTimeMillis,
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault
 ) : LedgerRepository {
@@ -72,7 +72,7 @@ class LocalLedgerRepository(
     ): Flow<LedgerMonthData> {
         val ranges = boundariesEpochMs.zipWithNext()
         val previousRange = listOf(previousStart to previousEnd)
-        return database.invalidationTracker.createFlow("transactions", "refund_links").map {
+        return database.invalidationTracker.createFlow("transactions", "refund_links", "claims", "claim_prefs").map {
             database.withTransaction {
                 val refundData = refunds.read()
                 val monthRefunds = refundData.overrides(boundariesEpochMs.first(), boundariesEpochMs.last(), includeExpenses = false)
@@ -84,8 +84,8 @@ class LocalLedgerRepository(
                 }
                 LedgerMonthData(
                     rows,
-                    transactionDao.readStatsBuckets(statsBucketQuery(ranges, countedOnly = true, refundOverrides = monthRefunds)).map { it.toTotal() },
-                    transactionDao.readStatsBuckets(statsBucketQuery(previousRange, countedOnly = true, refundOverrides = priorRefunds)).map { it.toTotal() }.groupBy { it.type }
+                    transactionDao.readStatsBuckets(statsBucketQuery(ranges, countedOnly = true, refundOverrides = monthRefunds + refundData.personal(boundariesEpochMs.first(), boundariesEpochMs.last()))).map { it.toTotal() },
+                    transactionDao.readStatsBuckets(statsBucketQuery(previousRange, countedOnly = true, refundOverrides = priorRefunds + refundData.personal(previousStart, previousEnd))).map { it.toTotal() }.groupBy { it.type }
                         .map { (type, rows) ->
                             TypeTotalProjection(type, rows.sumMinorOf { it.totalMinor }, rows.sumOf { it.txCount })
                         },
@@ -93,7 +93,8 @@ class LocalLedgerRepository(
                     refundData.markedIncome.filter { it.id in monthRefunds && it.includeInTotals }.sumMinorOf { it.amountMinor },
                     netByBill,
                     netExpense,
-                    refundData.refunds.mapTo(mutableSetOf()) { it.credit.id }
+                    refundData.refunds.mapTo(mutableSetOf()) { it.credit.id },
+                    refundData.personal(boundariesEpochMs.first(), boundariesEpochMs.last())
                 )
             }
         }.distinctUntilChanged()
@@ -101,11 +102,16 @@ class LocalLedgerRepository(
 
     // Same gross, counted expense as the bill header. Net buckets belong to reports.
     override fun observeMonthSpend(boundariesEpochMs: List<Long>): Flow<List<StatsBucketTotal>> =
-        transactionDao.observeStatsBuckets(statsBucketQuery(boundariesEpochMs.zipWithNext(), countedOnly = true))
-            .map { rows -> rows.map { it.toTotal() } }.distinctUntilChanged()
+        database.invalidationTracker.createFlow("transactions", "claims", "claim_prefs").map {
+            database.withTransaction {
+                val costs = refunds.read().personal(boundariesEpochMs.first(), boundariesEpochMs.last())
+                transactionDao.readStatsBuckets(statsBucketQuery(boundariesEpochMs.zipWithNext(), countedOnly = true,
+                    refundOverrides = costs)).map { it.toTotal() }
+            }
+        }.distinctUntilChanged()
 
     override fun observeStatsBuckets(boundariesEpochMs: List<Long>): Flow<List<StatsBucketTotal>> =
-        database.invalidationTracker.createFlow("transactions", "refund_links").map {
+        database.invalidationTracker.createFlow("transactions", "refund_links", "claims", "claim_prefs").map {
             database.withTransaction {
                 val overrides = refunds.read().overrides(boundariesEpochMs.first(), boundariesEpochMs.last())
                 transactionDao.readStatsBuckets(statsBucketQuery(boundariesEpochMs.zipWithNext(), refundOverrides = overrides))
@@ -116,7 +122,7 @@ class LocalLedgerRepository(
     override fun observeStatsDetails(
         start: Long, end: Long, type: TransactionType?, primaryId: Long?, subId: Long?,
         limit: Int, cursor: StatsDetailCursor?, directOnly: Boolean
-    ): Flow<List<TransactionEntity>> = database.invalidationTracker.createFlow("transactions", "refund_links").map {
+    ): Flow<List<TransactionEntity>> = database.invalidationTracker.createFlow("transactions", "refund_links", "claims", "claim_prefs").map {
         database.withTransaction {
             val net = RefundSql(refunds.read().overrides(start, end))
             val prefix = if (net.cte.isEmpty()) "" else "WITH ${net.cte.removeSuffix(",")}"
@@ -204,12 +210,13 @@ class LocalLedgerRepository(
     }
 
     override fun observeSearchRefunds(): Flow<SearchRefunds> =
-        database.invalidationTracker.createFlow("transactions", "refund_links").map {
+        database.invalidationTracker.createFlow("transactions", "refund_links", "claims", "claim_prefs").map {
             database.withTransaction {
                 val snapshot = refunds.read()
                 val credits = snapshot.markedIncome.mapTo(mutableSetOf()) { it.id }
                 val linkedCredits = snapshot.refunds.mapTo(mutableSetOf()) { it.credit.id }
-                SearchRefunds(credits, snapshot.overrides(Long.MIN_VALUE, Long.MAX_VALUE) - credits, linkedCredits)
+                SearchRefunds(credits, snapshot.overrides(Long.MIN_VALUE, Long.MAX_VALUE) - credits, linkedCredits,
+                    snapshot.personal(Long.MIN_VALUE, Long.MAX_VALUE))
             }
         }.distinctUntilChanged()
 
@@ -350,6 +357,10 @@ class LocalLedgerRepository(
                 updatedAtEpochMs = now
             )
             refunds.checkBillChange(existing, updated)
+            if (existing.amountMinor != amountMinor || existing.type != type) {
+                com.foldledger.app.core.reimbursement.ClaimRepository(database).billChanged(existing,
+                    type != TransactionType.EXPENSE || amountMinor == 0L)
+            }
             transactionDao.update(updated)
             val categoryChanged = primaryCategoryId != existing.primaryCategoryId ||
                 subCategoryId != existing.subCategoryId
@@ -361,7 +372,10 @@ class LocalLedgerRepository(
     }
 
     override suspend fun softDeleteTransaction(id: Long): Boolean =
-        transactionDao.softDelete(id, clock()) > 0
+        database.withTransaction {
+            database.claimDao().find(id)?.let { com.foldledger.app.core.reimbursement.ClaimRepository(database).change(listOf(it), null) }
+            transactionDao.softDelete(id, clock()) > 0
+        }
 
     override suspend fun restoreTransaction(id: Long): Boolean = database.withTransaction {
         val row = transactionDao.getById(id)?.takeIf { it.isDeleted } ?: return@withTransaction false
@@ -373,7 +387,12 @@ class LocalLedgerRepository(
         val now = clock()
         ids.distinct().chunked(900).flatMap { batch ->
             val active = transactionDao.activeIds(batch)
-            if (active.isNotEmpty()) transactionDao.softDeleteByIds(active, now)
+            if (active.isNotEmpty()) {
+                val chosen = active.toSet()
+                val claims = database.claimDao().claims().filter { it.transactionId in chosen }
+                if (claims.isNotEmpty()) com.foldledger.app.core.reimbursement.ClaimRepository(database).change(claims, null)
+                transactionDao.softDeleteByIds(active, now)
+            }
             active
         }
     }

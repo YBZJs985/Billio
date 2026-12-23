@@ -198,6 +198,49 @@ class AssetSummaryTest {
         } finally { db.close() }
     }
 
+    @Test fun ledgerTransferRequiresConfirmationAndReversesBothWalletsWithFee() {
+        val db = Room.inMemoryDatabaseBuilder(rule.activity, FoldLedgerDatabase::class.java).allowMainThreadQueries().build()
+        val repo = AssetAccountRepository(db)
+        try {
+            val data = runBlocking {
+                val from = repo.createAccount("支付宝", AssetAccountKind.ALIPAY, 20000)
+                val to = repo.createAccount("微信", AssetAccountKind.WECHAT, 3000)
+                repo.recordTransfer(from, to, 5000, 25)
+                repo.snapshot()
+            }
+            val row = data.recentTransfers.single()
+            rule.setContent {
+                val remove = rememberTransferRemoval(data, repo) {}
+                TransferTimelineRow(row, data, remove)
+            }
+            assertEquals("alipay", resolveBrand(null, "支付宝", AssetAccountKind.ALIPAY)?.key)
+            assertEquals("wechat", resolveBrand(null, "微信", AssetAccountKind.WECHAT)?.key)
+            rule.onNodeWithContentDescription("从支付宝转入微信").performClick()
+            rule.onNodeWithText("删除这笔转账？").assertIsDisplayed()
+            rule.onNodeWithText("取消").performClick()
+            rule.waitForIdle()
+            assertEquals(row, runBlocking { db.assetAccountDao().transferById(row.id) })
+            rule.onNodeWithContentDescription("从支付宝转入微信").performTouchInput { longClick() }
+            rule.onNodeWithText("删除转账").performClick()
+            rule.waitUntil(6000) { runBlocking { db.assetAccountDao().transferById(row.id) == null } }
+            val after = runBlocking { repo.snapshot() }.accounts.associate { it.account.id to it.currentBalanceMinor }
+            assertEquals(20000L, after[row.fromAssetId])
+            assertEquals(3000L, after[row.toAssetId])
+        } finally { db.close() }
+    }
+
+    @Test fun protectedTransferRowsHaveNoDeleteAction() {
+        val row = AssetTransferEntity(10, 1, 2, 1000, 0, 600)
+        val data = AssetPortfolioSnapshot(emptyList(), 0, 0, 0, emptyList())
+        rule.setContent {
+            Column {
+                TransferTimelineRow(row.copy(transferKind = TransferKind.CREDIT_REPAYMENT), data) { fail() }
+                TransferTimelineRow(row.copy(originKey = "qianji:1:a"), data) { fail() }
+            }
+        }
+        rule.onAllNodes(hasClickAction()).assertCountEquals(0)
+    }
+
     @Test fun insightRequiresConfirmationThenSettlesOneInternalTransfer() {
         val db=Room.inMemoryDatabaseBuilder(rule.activity,FoldLedgerDatabase::class.java).allowMainThreadQueries().build()
         val repo=AssetAccountRepository(db)

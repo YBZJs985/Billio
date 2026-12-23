@@ -116,6 +116,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.foldledger.app.ui.reimbursement.*
+import com.foldledger.app.core.reimbursement.ClaimSnapshot
+import com.foldledger.app.ui.components.FoldLedgerConfirmDialog
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.foldledger.app.BuildConfig
 import com.foldledger.app.core.adaptive.InputSessionMode
@@ -180,6 +183,7 @@ import com.foldledger.app.core.model.TransactionType
 import com.foldledger.app.ui.moneyflow.MoneyFlowViewModel
 import com.foldledger.app.ui.moneyflow.MoneyFlowWorkspace
 import com.foldledger.app.ui.subscriptions.SUBSCRIPTIONS_TAB
+import com.foldledger.app.widget.Quick
 import com.foldledger.app.ui.subscriptions.SubscriptionViewModel
 import com.foldledger.app.ui.subscriptions.SubscriptionWorkspace
 import kotlinx.coroutines.flow.StateFlow
@@ -205,6 +209,8 @@ fun LedgerRealApp(
     appContainer: AppContainer,
     subscriptionTarget: StateFlow<String?>,
     onSubscriptionTargetHandled: () -> Unit,
+    widgetEntry: StateFlow<Pair<String, Long>?> = kotlinx.coroutines.flow.MutableStateFlow(null),
+    onWidgetHandled: () -> Unit = {},
     paymentTarget: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false),
     onPaymentTargetHandled: () -> Unit = {},
     editTransactionTarget: StateFlow<Long?> = kotlinx.coroutines.flow.MutableStateFlow(null),
@@ -252,6 +258,9 @@ fun LedgerRealApp(
     val lifecycleModel: LifecycleViewModel = viewModel(factory = lifecycleFactory)
     val moneyFlowFactory = remember(appContainer) { viewModelFactory { initializer { MoneyFlowViewModel(appContainer.moneyFlow) } } }
     val moneyFlowModel: MoneyFlowViewModel = viewModel(factory = moneyFlowFactory)
+    var claimHome by rememberSaveable { mutableStateOf(false) }
+    var fromInsights by rememberSaveable { mutableStateOf(false) }
+    val claims by remember(appContainer) { appContainer.claims.observe() }.collectAsStateWithLifecycle(ClaimSnapshot())
     var featurePage by rememberSaveable { mutableStateOf<FeatureCard?>(null) }
     val featureHapticView = androidx.compose.ui.platform.LocalView.current
     val subscriptionFactory = remember(appContainer) {
@@ -475,6 +484,50 @@ fun LedgerRealApp(
         )
     }
     var actionTargetTx by rememberSaveable(stateSaver = billSaver) { mutableStateOf<PreviewTransaction?>(null) }
+    val entryRequest by widgetEntry.collectAsStateWithLifecycle()
+    LaunchedEffect(entryRequest, uiState.books.isNotEmpty(), uiState.allCategories.isNotEmpty()) {
+        val (action, bill) = entryRequest ?: return@LaunchedEffect
+        if (uiState.books.isEmpty() || uiState.allCategories.isEmpty()) return@LaunchedEffect
+        if (uiState.isEntryActive || uiState.isImeNoteOpen) {
+            android.widget.Toast.makeText(activity, "请先完成当前账单", android.widget.Toast.LENGTH_SHORT).show()
+        } else {
+            if (uiState.isCalendarOpen) ledgerViewModel.closeCalendar()
+            if (uiState.isSearchOpen) ledgerViewModel.closeSearch()
+            actionTargetTx = null
+            featurePage = null
+            val openSection: (SettingsSection) -> Unit = { section ->
+                ledgerViewModel.selectTab(2)
+                requestedSettingsSection = section
+            }
+            when (action) {
+                Quick.TRANSFER.action -> ledgerViewModel.openTransferEntry()
+                Quick.ASSETS.action -> openSection(SettingsSection.ASSETS)
+                Quick.AUTO.action -> openSection(SettingsSection.AUTO_ACCOUNTING)
+                Quick.SCHEDULE.action -> openSection(SettingsSection.SCHEDULED)
+                Quick.BOOKS.action -> openSection(SettingsSection.LEDGERS)
+                Quick.IMPORT.action -> dataViewModel.openImportWizard()
+                Quick.SEARCH.action -> { ledgerViewModel.selectTab(0); ledgerViewModel.openSearch() }
+                Quick.CALENDAR.action -> { ledgerViewModel.selectTab(0); ledgerViewModel.openCalendar() }
+                Quick.STATS.action -> ledgerViewModel.selectTab(1)
+                Quick.SUBS.action -> ledgerViewModel.selectTab(SUBSCRIPTIONS_TAB)
+                com.foldledger.app.widget.REMINDER -> {
+                    ledgerViewModel.selectTab(2)
+                    requestedSettingsSection = SettingsSection.NOTIFICATIONS
+                }
+                com.foldledger.app.widget.REPEAT -> {
+                    val suggestion = runCatching { com.foldledger.app.widget.frequentBill(appContainer.database) }.getOrNull()
+                    if (bill == -1L && suggestion == null && !ledgerViewModel.uiState.value.isEntryActive) {
+                        android.widget.Toast.makeText(activity, "暂无常记推荐，先记一笔", android.widget.Toast.LENGTH_SHORT).show()
+                        ledgerViewModel.openNewEntry()
+                    } else if (suggestion?.transaction?.id == bill && !ledgerViewModel.uiState.value.isEntryActive) {
+                        ledgerViewModel.openNewEntry(suggestion.transaction.type, suggestion)
+                    } else android.widget.Toast.makeText(activity, "常记项目已变化，请重新选择", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                else -> com.foldledger.app.widget.widgetEntryType(action)?.let { ledgerViewModel.openNewEntry(it) }
+            }
+        }
+        onWidgetHandled()
+    }
     var refundTarget by rememberSaveable { mutableStateOf<Long?>(null) }
     var timeTarget by rememberSaveable { mutableStateOf<Long?>(null) }
     var insightPage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -511,7 +564,7 @@ fun LedgerRealApp(
     val openRefunds: (Long) -> Unit = remember { { refundTarget = it } }
     val deleteWithRefundReview: (PreviewTransaction) -> Unit = { transaction ->
         coroutineScope.launch {
-            if (transaction.type == TransactionType.EXPENSE && appContainer.refunds.hasActiveRefunds(transaction.id)) {
+            if (transaction.type == TransactionType.EXPENSE && (appContainer.refunds.hasActiveRefunds(transaction.id) || appContainer.database.claimDao().find(transaction.id) != null)) {
                 refundedDeleteTarget = transaction
             } else {
                 ledgerViewModel.softDeleteTransaction(transaction)
@@ -684,7 +737,7 @@ fun LedgerRealApp(
     val pickStatement: () -> Unit = pick@{
         if (documentRequest!=null) return@pick
         documentRequest=DocumentRequest.Import
-        importFilePicker.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        importFilePicker.launch(arrayOf("application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "text/csv","text/comma-separated-values","application/octet-stream","*/*"))
     }
 
@@ -919,6 +972,8 @@ fun LedgerRealApp(
         LocalBillLifecycleAction provides billLifecycle,
         LocalBillScheduleAction provides openBillSchedule,
         LocalHomeLedgerPicker provides homeLedgerPickerState,
+        LocalClaims provides claims,
+        LocalClaimRepo provides appContainer.claims,
         LocalEntryMetaPicker provides entryMetaPickerState,
         com.foldledger.app.ui.insights.LocalInsightBackEnabled provides (!uiState.isEntryActive && !uiState.isImeNoteOpen && statsDetail == null &&
             actionTargetTx == null && datePickerEpoch == null && !paymentInbox && !showCategoryOrganizeSheet &&
@@ -947,6 +1002,20 @@ fun LedgerRealApp(
                     navRailSide = uiState.navRailSide
                 )
 
+                LaunchedEffect(baseSpec.isDualPane, activeTabIndex) {
+                    if (baseSpec.isDualPane && activeTabIndex == INSIGHTS_TAB && insightPage == "reimbursement") {
+                        insightPage = null
+                        featurePage = null
+                        fromInsights = true
+                        claimHome = true
+                        ledgerViewModel.selectTab(0)
+                    } else if (!baseSpec.isDualPane && activeTabIndex == 0 && claimHome) {
+                        claimHome = false
+                        fromInsights = false
+                        insightPage = "reimbursement"
+                        ledgerViewModel.selectTab(INSIGHTS_TAB)
+                    }
+                }
                 val screenKey = when {
                     dataState.isImportWizardOpen -> "wizard"
                     dataState.isDataManagementOpen -> "data_mgmt"
@@ -1195,6 +1264,8 @@ fun LedgerRealApp(
                         )
 
                         else -> CompositionLocalProvider(
+                            LocalQuickTransfer provides ledgerViewModel.transferAvailable,
+                            LocalTransferRows provides monthTransfers(appContainer.database, uiState.selectedMonth, uiState.activeLedgerId),
                             LocalBillFlash provides changed,
                             LocalMonthSpend provides ledgerViewModel::pickerExpenses,
                             LocalMonthSummary provides ledgerViewModel::pickerMonthSummaries,
@@ -1237,6 +1308,7 @@ fun LedgerRealApp(
                                 isPreviewMode = false,
                                 onSelectTab = { destination ->
                                     if (detailOnLeft) actionTargetTx = null
+                                    if (claimHome) { claimHome = false; fromInsights = false }
                                     if (destination == INSIGHTS_TAB && activeTabIndex == SUBSCRIPTIONS_TAB) insightPage = null
                                     if (destination == activeTabIndex) {
                                         when (destination) {
@@ -1251,9 +1323,20 @@ fun LedgerRealApp(
                                     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                                         val pane = calculateAdaptiveLayoutSpec(maxWidth.value.toInt(), maxHeight.value.toInt())
                                             .copy(isDualPane = false)
-                                        if (featurePage == FeatureCard.ASSETS) {
+                                        if (claimHome && featurePage == null) {
+                                            ClaimWorkspace(pane, inset) {
+                                                claimHome = false
+                                                if (fromInsights) ledgerViewModel.selectTab(INSIGHTS_TAB)
+                                                fromInsights = false
+                                            }
+                                        } else if (featurePage == FeatureCard.ASSETS) {
                                             showFeature(FeatureCard.ASSETS, pane, inset) { featurePage = null }
                                         } else InsightOverview(pane, inset, runwayModel, forecastModel, lifecycleModel, { key ->
+                                            if (key == "reimbursement") {
+                                                claimHome = true
+                                                fromInsights = false
+                                                return@InsightOverview
+                                            }
                                             val opened = FeatureCard.fromKey(key)
                                             if (detailOnLeft) actionTargetTx = null
                                             if (opened == FeatureCard.COST) selectHistoricalCost()
@@ -1421,12 +1504,19 @@ fun LedgerRealApp(
                                     val page = insightPage
                                     val select: (String) -> Unit = { key ->
                                         if (key == FeatureCard.COST.key) selectHistoricalCost()
-                                        insightPage = key
+                                        if (key == "reimbursement" && baseSpec.isDualPane) {
+                                            insightPage = null
+                                            fromInsights = true
+                                            claimHome = true
+                                            featurePage = null
+                                            ledgerViewModel.selectTab(0)
+                                        } else insightPage = key
                                     }
                                     InsightDesk(spec, clearance, page, select) { pane, inset ->
                                         insightStates.SaveableStateProvider(page ?: "overview") {
                                             if (page == null) InsightOverview(pane, inset, runwayModel,
                                                 forecastModel, lifecycleModel, select)
+                                            else if (page == "reimbursement") ClaimWorkspace(pane, inset) { insightPage = null }
                                             else showFeature(FeatureCard.fromKey(page), pane, inset) { insightPage = null }
                                         }
                                     }
@@ -1470,7 +1560,11 @@ fun LedgerRealApp(
                 }
 
                 if (baseSpec.isDualPane && screenKey == "main") {
-                    CompositionLocalProvider(com.foldledger.app.ui.designpreview.redesign.LocalHistoricalNoteStats provides topNoteStats) {
+                    CompositionLocalProvider(
+                        LocalAssets provides AssetUi(uiState.assetPortfolio, appContainer.assetAccounts,
+                            { ledgerNotice = it; noticeSequence++ }, { enableNotifications(com.foldledger.app.core.data.scheduled.ScheduledTransactionScheduler.CHANNEL) }),
+                        LocalQuickTransfer provides ledgerViewModel.transferAvailable,
+                        com.foldledger.app.ui.designpreview.redesign.LocalHistoricalNoteStats provides topNoteStats) {
                         WideLedgerOverlays(baseSpec, wideEntry, uiState.draft, uiState.expenseCategories,
                             uiState.incomeCategories, uiState.noteSuggestions, ledgerViewModel::updateDraft,
                             closeEntry, pickDate, ledgerViewModel::openImeNote, ledgerViewModel::confirmEntry) {
@@ -1599,10 +1693,16 @@ fun LedgerRealApp(
 
 
 
+                val claimReview by ledgerViewModel.claimEdit.collectAsStateWithLifecycle()
+                claimReview?.let { draft ->
+                    FoldLedgerConfirmDialog("修改已报销账单？", "修改金额将撤回该笔回款并退回已提交，改为收入将同时取消报销。",
+                        "确认修改", onConfirm = { ledgerViewModel.resolveClaimEdit(draft) },
+                        onDismiss = { ledgerViewModel.resolveClaimEdit(null) })
+                }
                 FoldLedgerRetainedOverlay(refundedDeleteTarget) { tx, open ->
                     com.foldledger.app.ui.components.FoldLedgerConfirmDialog(
-                        title = "删除已有退款的支出？",
-                        message = "退款到账凭证会保留，原支出和对应净消费会退出统计。恢复账单会重新计算。",
+                        title = "删除这笔支出？",
+                        message = if (claims.lines.any { it.id == tx.id }) "将取消报销并撤回关联回款。撤销删除仅恢复原账单。" else "退款到账凭证会保留，原支出和对应净消费会退出统计。恢复账单会重新计算。",
                         confirmText = "删除支出", destructive = true, open = open,
                         onConfirm = { refundedDeleteTarget = null; ledgerViewModel.softDeleteTransaction(tx) },
                         onDismiss = { refundedDeleteTarget = null }

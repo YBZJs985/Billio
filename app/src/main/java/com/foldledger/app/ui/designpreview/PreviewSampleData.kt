@@ -132,7 +132,16 @@ data class PreviewEntryDraft(
     val originalNote: String? = null,
     val originalIcon: com.foldledger.app.core.data.DisplayIcon? = null,
     val originalLocked: Boolean = false,
-    val iconChoice: com.foldledger.app.core.data.IconChoice? = null
+    val iconChoice: com.foldledger.app.core.data.IconChoice? = null,
+    val transfer: Boolean = false,
+    val transferFrom: Long? = null,
+    val transferTo: Long? = null,
+    val transferFee: String = "",
+    val claim: Boolean = false,
+    val claimProject: Long? = null,
+    val claimCategory: Long? = null,
+    val claimReceipt: String = "NONE",
+    val claimNote: String = ""
 )
 
 /**

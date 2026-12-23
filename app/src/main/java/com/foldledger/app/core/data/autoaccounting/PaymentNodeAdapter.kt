@@ -122,11 +122,14 @@ internal object PaymentNodeAdapter {
     /** 微信小程序支付结果页可没有“支付成功”，但会有“返回商家”完成入口。 */
     fun hasReturnToMerchantAnchor(root: AccessibilityNodeInfo): Boolean = hasAnchor(root, setOf("返回商家"))
 
-    private fun hasAnchor(root: AccessibilityNodeInfo, labels: Set<String>): Boolean =
+    fun hasShoppingAnchor(root: AccessibilityNodeInfo): Boolean =
+        hasAnchor(root, ShoppingReceipt.states + PaymentSource.MERCHANT_APP.success, shopping = true)
+
+    private fun hasAnchor(root: AccessibilityNodeInfo, labels: Set<String>, shopping: Boolean = false): Boolean =
         labels.any { status ->
             fun matchesLabel(value: CharSequence?): Boolean {
                 val line = value?.toString()?.trim() ?: return false
-                return line == status
+                return line == status || (shopping && ShoppingReceipt.splitResult(line) != null)
             }
             val matches = root.findAccessibilityNodeInfosByText(status)
             try {
@@ -202,6 +205,11 @@ internal object PaymentNodeAdapter {
                 val tokens = if (transferBill) listOfNotNull(primary, description).distinct()
                     .flatMap { it.lines() }.map { it.trim() }.filter { it.isNotBlank() }
                     .map(TransferBill::structuredToken)
+                    else if (source == PaymentSource.MERCHANT_APP && description != null &&
+                        (description in ShoppingReceipt.states || ShoppingReceipt.splitResult(description) != null ||
+                            description in setOf("查看订单", "查看订单详情", "查看拼单详情", "返回拼多多", "返回京东") ||
+                            description.startsWith("订单号：") || description.startsWith("订单编号：")))
+                        listOfNotNull(primary, description).distinct()
                     else nodeLines(primary, description, outgoing, text.lastOrNull())
                 for (line in tokens) {
                     if (indicators != null) {

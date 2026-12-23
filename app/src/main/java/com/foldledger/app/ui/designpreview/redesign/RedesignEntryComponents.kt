@@ -85,28 +85,24 @@ fun RedesignTypeSegmentedPill(
     selectedType: TransactionType,
     onSelectType: (TransactionType) -> Unit = {},
     modifier: Modifier = Modifier,
-    liquid: Boolean = false
+    liquid: Boolean = false,
+    transfer: Boolean = false,
+    onTransfer: (() -> Unit)? = null
 ) {
-    if (liquid && liquidPreview) {
-        LiquidGlassSegmentedControl(
-            options = listOf("支出", "收入"),
-            selectedIndex = if (selectedType == TransactionType.EXPENSE) 0 else 1,
-            onSelect = { onSelectType(if (it == 0) TransactionType.EXPENSE else TransactionType.INCOME) },
-            modifier = modifier.width(112.dp),
-            height = 36.dp
-        )
-        return
+    val labels = if (onTransfer != null) listOf("支出", "收入", "转账") else listOf("支出", "收入")
+    val selected = if (transfer && onTransfer != null) 2 else if (selectedType == TransactionType.EXPENSE) 0 else 1
+    val select: (Int) -> Unit = { index ->
+        if (index != selected) {
+            if (index == 2) onTransfer?.invoke()
+            else onSelectType(if (index == 0) TransactionType.EXPENSE else TransactionType.INCOME)
+        }
     }
-    FoldLedgerSegmentedPill(
-        options = listOf("支出", "收入"),
-        selectedIndex = if (selectedType == TransactionType.EXPENSE) 0 else 1,
-        onSelect = { idx ->
-            val next = if (idx == 0) TransactionType.EXPENSE else TransactionType.INCOME
-            if (next != selectedType) onSelectType(next)
-        },
-        modifier = modifier.width(112.dp),
-        height = 36.dp
-    )
+    val sized = modifier.width(if (onTransfer != null) 174.dp else 112.dp)
+    if (liquid && liquidPreview) {
+        LiquidGlassSegmentedControl(options = labels, selectedIndex = selected, onSelect = select, modifier = sized, height = 36.dp)
+    } else {
+        FoldLedgerSegmentedPill(options = labels, selectedIndex = selected, onSelect = select, modifier = sized, height = 36.dp)
+    }
 }
 
 internal fun entryRowHeightPx(available: Int, gap: Int, maximum: Int): Int =

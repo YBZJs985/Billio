@@ -88,13 +88,14 @@ internal class AnnualReportRepository(private val db: FoldLedgerDatabase, prefer
         val prevEnd = range.end.minusYears(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
         val supporting = db.invalidationTracker.createFlow(
-            "transactions", "refund_links", "subscriptions", "subscription_renewals", "consumption_time_profile",
+            "transactions", "refund_links", "claims", "claim_prefs", "subscriptions", "subscription_renewals", "consumption_time_profile",
             "price_products", "price_observations", "categories"
         ).map {
             db.withTransaction {
-                val gross = db.transactionDao().readStatsBuckets(statsBucketQuery(listOf(start to end), countedOnly = true))
-                    .filter { it.type == TransactionType.EXPENSE }.sumMinorOf { it.toTotal().totalMinor }
                 val refundSnapshot = refunds.read()
+                val gross = db.transactionDao().readStatsBuckets(statsBucketQuery(listOf(start to end), countedOnly = true,
+                    refundOverrides = refundSnapshot.personal(start, end)))
+                    .filter { it.type == TransactionType.EXPENSE }.sumMinorOf { it.toTotal().totalMinor }
                 val refundInWindow = refundSnapshot.markedIncome.filter {
                     it.includeInTotals && it.occurredAtEpochMs in start until end
                 }

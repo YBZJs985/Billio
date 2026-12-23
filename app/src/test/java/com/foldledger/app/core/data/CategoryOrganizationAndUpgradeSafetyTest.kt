@@ -238,7 +238,7 @@ class CategoryOrganizationAndUpgradeSafetyTest {
         firstDb.close()
 
         val secondDb = FoldLedgerDatabase.create(context)
-        assertEquals(20, secondDb.openHelper.readableDatabase.version)
+        assertEquals(21, secondDb.openHelper.readableDatabase.version)
         val keptCat = secondDb.categoryDao().getById(pId)!!
         val keptTx = secondDb.transactionDao().getById(txId)!!
         val keptBatch = secondDb.importBatchDao().getById(batchId)!!

@@ -32,7 +32,7 @@ internal class ConsumptionReviewRepository(private val db: FoldLedgerDatabase) {
     private val refunds = RefundRepository(db)
 
     fun observePeriod(start: LocalDate, end: LocalDate, zone: ZoneId) = db.invalidationTracker.createFlow(
-        "consumption_reviews", "transactions", "categories", "refund_links"
+        "consumption_reviews", "transactions", "categories", "refund_links", "claims", "claim_prefs"
     ).map { within(start, end, zone) }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     suspend fun within(start: LocalDate, end: LocalDate, zone: ZoneId) = db.withTransaction {

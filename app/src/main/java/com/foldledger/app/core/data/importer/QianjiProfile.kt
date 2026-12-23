@@ -2,7 +2,8 @@ package com.foldledger.app.core.data.importer
 
 import com.foldledger.app.core.database.entity.TransferKind
 
-internal val automaticImportSources = paymentSources + QianjiProfile.SOURCE
+internal val ledgerImportSources = setOf(QianjiProfile.SOURCE, Xiaoxing.SOURCE)
+internal val automaticImportSources = paymentSources + ledgerImportSources
 
 data class ImportedFlow(
     val ref: String,
@@ -19,7 +20,8 @@ data class ImportedFlow(
 internal class QianjiProfile(
     headers: List<String>,
     private val existingFlows: Set<String>,
-    private val existingTransactions: Set<String>
+    private val existingTransactions: Set<String>,
+    private val source: String = SOURCE
 ) {
     companion object {
         const val SOURCE = "钱迹"
@@ -40,6 +42,10 @@ internal class QianjiProfile(
     private fun List<String>.cell(key: String) = getOrNull(columns[key] ?: -1).orEmpty().trim()
 
     fun metadata(cells: List<String>, target: MutableMap<String, String>) {
+        if (source == Xiaoxing.SOURCE) {
+            for (key in listOf("账户1", "标签", "角色")) cells.cell(key).takeIf(String::isNotEmpty)?.let { target["xiaoxing_$key"] = it }
+            return
+        }
         for (key in optional) cells.cell(key).takeIf(String::isNotEmpty)?.let { target["qianji_$key"] = it }
     }
 
@@ -51,8 +57,8 @@ internal class QianjiProfile(
         val ref = cells.cell("id")
         if (ref in setOf("", "-", "/", "无")) return issue("缺少钱迹账单 ID", ImportIssueType.EMPTY_REQUIRED_FIELD)
         if (cells.cell("币种").uppercase() !in setOf("人民币", "CNY", "RMB")) return issue("仅支持人民币账单")
-        if (amount <= 0) return issue("钱迹金额须大于零", ImportIssueType.INVALID_AMOUNT)
-        if (type !in setOf("支出", "收入", "转账", "还款")) return issue("暂不支持该钱迹账单类型")
+        if (amount <= 0) return issue("${source}金额须大于零", ImportIssueType.INVALID_AMOUNT)
+        if (type !in setOf("支出", "收入", "转账", "还款")) return issue("暂不支持该${source}账单类型")
         val from = cells.cell("账户1")
         val to = cells.cell("账户2")
         val fee = StatementImportEngine.parseYuanSignedToMinor(cells.cell("手续费").ifEmpty { "0" })

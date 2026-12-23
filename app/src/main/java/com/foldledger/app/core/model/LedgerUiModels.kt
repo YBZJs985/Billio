@@ -150,7 +150,8 @@ object LedgerDataMapper {
         netByBill: Map<Long, Long> = emptyMap(),
         ledgerByTx: Map<Long, Pair<Long, String>> = emptyMap(),
         assetByTx: Map<Long, Pair<Long, String>> = emptyMap(),
-        linkedRefundIds: Set<Long> = emptySet()
+        linkedRefundIds: Set<Long> = emptySet(),
+        personalByBill: Map<Long, Long> = emptyMap()
     ): List<PreviewDayGroup> {
         if (transactions.isEmpty()) return emptyList()
 
@@ -212,7 +213,7 @@ object LedgerDataMapper {
                 PreviewDayGroup(
                     dateLabel = dateLabel,
                     weekdayLabel = formatWeekdayCn(date.dayOfWeek),
-                    dayExpenseMinor = items.sumMinorOf { if (it.type == TransactionType.EXPENSE && it.includeInTotals) it.amountMinor else 0L },
+                    dayExpenseMinor = items.sumMinorOf { if (it.type == TransactionType.EXPENSE && it.includeInTotals) personalByBill[it.id] ?: it.amountMinor else 0L },
                     dayIncomeMinor = items.sumMinorOf { if (it.type == TransactionType.INCOME && it.includeInTotals && it.id !in refundIds) it.amountMinor else 0L },
                     dayRefundMinor = items.sumMinorOf { if (it.id in refundIds && it.includeInTotals) it.amountMinor else 0L },
                     dayNetExpense = items.takeIf { rows -> rows.any { it.id in netByBill } }?.sumMinorOf {

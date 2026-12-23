@@ -55,7 +55,7 @@ class PaymentNoticeListener : NotificationListenerService() {
         val issuer = creditIssuers[pkg]
         val bank = BankNoticeParser.isBankNoticePackage(pkg)
         if (com.foldledger.app.BuildConfig.BUILD_TYPE == "paymentLab" && pkg != "lab.billio.wallet") return
-        if (source != PaymentSource.WECHAT && source != PaymentSource.ALIPAY && !bank && issuer == null) {
+        if (source != PaymentSource.WECHAT && source != PaymentSource.ALIPAY && !bank && issuer == null && pkg !in ShoppingReceipt.packages && pkg != IncomeNotice.FISH) {
             if (pkg in MerchantReceipts.apps && diagnostics.capture.accepts(pkg) && connectedAt != 0L &&
                 sbn.user == Process.myUserHandle() && authorized(this) && sbn.postTime >= connectedAt &&
                 (Build.VERSION.SDK_INT < 29 || sbn.opPkg == pkg)) {
@@ -74,9 +74,50 @@ class PaymentNoticeListener : NotificationListenerService() {
             return
         }
         val n = sbn.notification
+        if (pkg == ShoppingReceipt.PDD && Build.VERSION.SDK_INT >= 29 && n.shortcutId != null) return
         if (PaymentNoticeParser.isNew(n, sbn.postTime, System.currentTimeMillis(), connectedAt, true) &&
             n.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0 && authorized(this)) {
             val title = n.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+            if (pkg == IncomeNotice.FISH || bank || source == PaymentSource.ALIPAY) {
+                val income = if ((Build.VERSION.SDK_INT < 29 || n.shortcutId == null) &&
+                    n.extras?.containsKey(android.app.Notification.EXTRA_TEXT_LINES) != true &&
+                    n.category in setOf(null, android.app.Notification.CATEGORY_STATUS, android.app.Notification.CATEGORY_EVENT,
+                        android.app.Notification.CATEGORY_REMINDER, android.app.Notification.CATEGORY_MESSAGE)) {
+                    PaymentNoticeParser.visibleBody(n)?.let { visible ->
+                        IncomeNotice.parse(pkg, title, visible,
+                            sbn.key + ":" + (n.`when`.takeIf { it > 0L } ?: sbn.postTime), sbn.postTime)
+                    }
+                } else null
+                if (income != null) {
+                    scope.launch {
+                        val origin = PaymentSource.fromPackage(income.sourcePackage) ?: return@launch
+                        if (origin !in container.preferencesRepository.enabledPaymentSources.first()) return@launch
+                        val trace = DiagnosticTrace(DiagnosticOrigin.LIVE)
+                        val service = diagnostics.connectedService
+                        if (service != null) service.receiveDirectNotice(income, trace)
+                        else deliverWithoutAccessibility(income, trace)
+                    }
+                    return
+                }
+                if (pkg == IncomeNotice.FISH) return
+            }
+            if (pkg in ShoppingReceipt.packages && (Build.VERSION.SDK_INT < 29 || n.shortcutId == null)) {
+                val visible = PaymentNoticeParser.visibleBody(n)
+                if (visible != null && title.length <= 24) {
+                    scope.launch {
+                        try {
+                            if (PaymentSource.MERCHANT_APP !in container.preferencesRepository.enabledPaymentSources.first()) return@launch
+                            val signal = ShoppingReceipt.notice(pkg, title.trim(), visible, "${sbn.key}:${n.`when`}", sbn.postTime)
+                                ?: return@launch
+                            val trace = captureNotice(sbn, "商户扣款回执", false, signal.amountMinor)
+                            deliverWithoutAccessibility(signal, trace)
+                        } catch (error: RuntimeException) {
+                            diagnostics.error(null, "核对商户通知", error)
+                        }
+                    }
+                }
+                if (issuer == null) return
+            }
             val trusted = when {
                 bank && BankNoticeParser.isSms(pkg) -> title.matches(Regex("""(?:\+?86)?955\d{2}"""))
                 issuer != null -> title in setOf("京东白条", "白条", "抖音月付", "美团月付", "还款成功", "京东金融", "京东", "抖音", "美团") || title.startsWith(issuer) || title.startsWith("京东白条")
@@ -102,7 +143,7 @@ class PaymentNoticeListener : NotificationListenerService() {
             routeNotice(sbn, pkg, source, issuer, bank, title, body)
             return
         }
-        routeNotice(sbn, pkg, source, issuer, bank, "", null)
+        if (pkg != ShoppingReceipt.PDD && pkg != IncomeNotice.FISH) routeNotice(sbn, pkg, source, issuer, bank, "", null)
     }
 
     private fun routeNotice(sbn: StatusBarNotification, pkg: String, source: PaymentSource?, issuer: String?,
@@ -137,9 +178,11 @@ class PaymentNoticeListener : NotificationListenerService() {
             val created = sbn.notification.`when`
             val trace = captureNotice(sbn,"银行支付候选",true,null)
             val (reason, evidence) = BankNoticeParser.readNotification(pkg, sbn.notification, sbn.postTime, now, connectedAt, true)
+            diagnostics.noticeDetail(trace, sbn.notification, evidence != null)
             if ((diagnostics.capture.accepts(pkg) || diagnostics.isFeedbackRecordingFor(pkg)) &&
                 (!BankNoticeParser.isSms(pkg) || evidence != null))
-                diagnostics.log(trace,PaymentStep.RULE,reason)
+                diagnostics.log(trace, PaymentStep.RULE, "银行卡通知 · " + if (evidence == null) "未入队 · $reason"
+                    else "$reason facts[渠道=" + evidence.displayMerchant() + ";金额=***]")
             if (evidence == null) {
                 if (diagnostics.capture.accepts(pkg) && !BankNoticeParser.isSms(pkg)) diagnostics.journalNotice("银行卡通知 · 未入队：$reason")
                 return
@@ -161,7 +204,7 @@ class PaymentNoticeListener : NotificationListenerService() {
 
     private fun captureNotice(sbn: StatusBarNotification, reason: String, bank: Boolean, amount: Long?): DiagnosticTrace {
         val pkg = sbn.packageName
-        val fallback = DiagnosticTrace(DiagnosticOrigin.LIVE, pkg = pkg)
+        val fallback = DiagnosticTrace(DiagnosticOrigin.LIVE, android.os.SystemClock.elapsedRealtimeNanos(), pkg)
         if (!diagnostics.capture.accepts(pkg)) return fallback
         val n = sbn.notification
         if (n.flags and (android.app.Notification.FLAG_GROUP_SUMMARY or android.app.Notification.FLAG_ONGOING_EVENT or
@@ -189,20 +232,30 @@ class PaymentNoticeListener : NotificationListenerService() {
                 val created = sbn.notification.`when`
                 trace = captureNotice(sbn,"支付服务候选",false,null)
                 val checked = PaymentNoticeParser.read(source, sbn.notification, sbn.postTime, now, connectedAt, true)
-                if (trace.attempt != null || checked.amountMinor != null || checked.manualAmount)
-                    diagnostics.log(trace, PaymentStep.RECOGNITION, "支付通知 · ${checked.reason}")
+                val accepted = checked.amountMinor != null || checked.manualAmount
+                diagnostics.noticeDetail(trace, sbn.notification, checked.amountMinor != null && !checked.packetIncome)
+                if (diagnostics.capture.accepts(sbn.packageName) || accepted || checked.reason.startsWith("亲情卡") ||
+                    (source == PaymentSource.ALIPAY && AlipayFamily.trusted(sbn.notification.extras
+                        ?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty())))
+                    diagnostics.log(trace, PaymentStep.RECOGNITION, "支付通知 · " +
+                        (if (accepted) "" else "未入队 · ") + checked.reason)
                 val amount = checked.amountMinor
                 if (amount == null && !checked.manualAmount) return@launch
 
                 val signal = ParsedPaymentSignal(
-                    ruleId = if (checked.packetIncome) source.packetRule() else "${source.name.lowercase()}-notice-${checked.kind.ruleWord}-v1",
+                    ruleId = checked.familyRule ?: if (checked.packetIncome) source.packetRule() else "${source.name.lowercase()}-notice-${checked.kind.ruleWord}-v1",
                     sourcePackage = source.packageName,
                     detectedType = if (checked.packetIncome) com.foldledger.app.core.model.TransactionType.INCOME
                         else com.foldledger.app.core.model.TransactionType.EXPENSE,
                     amountMinor = amount ?: 0L,
                     merchant = checked.merchant,
                     product = checked.product,
-                    paymentChannel = PaymentNoticeParser.visibleBody(sbn.notification)?.let { com.foldledger.app.core.data.assets.paymentChannel(it) },
+                    paymentChannel = when (checked.familyRule) {
+                        AlipayFamily.REVIEW -> "亲情卡"
+                        AlipayFamily.PAYER -> PaymentNoticeParser.visibleBody(sbn.notification)
+                            ?.let { com.foldledger.app.core.data.assets.paymentChannel(it) } ?: "亲情卡"
+                        else -> PaymentNoticeParser.visibleBody(sbn.notification)?.let { com.foldledger.app.core.data.assets.paymentChannel(it) }
+                    },
                     dedupKey = PaymentReceiptRules.identityKey(source, "notice:${sbn.key}:$created:${sbn.postTime}"),
                     reference = checked.reference,
                     capturedAtEpochMs = sbn.postTime,
@@ -226,7 +279,8 @@ class PaymentNoticeListener : NotificationListenerService() {
             diagnostics.logFeedbackRule(trace, signal.ruleId)
             diagnostics.log(trace, PaymentStep.DEDUP, decision.summary)
             val record = decision.row ?: return
-            if (container.preferencesRepository.autoAccountingMode.first() == AutoAccountingMode.SILENT) {
+            if (source != PaymentSource.MERCHANT_APP &&
+                container.preferencesRepository.autoAccountingMode.first() == AutoAccountingMode.SILENT) {
                 val receipt = container.autoAccounting.confirmSilently(record.id)
                 if (receipt != null) {
                     diagnostics.log(trace, PaymentStep.ACTION, "无无障碍服务，无感记账已完成")

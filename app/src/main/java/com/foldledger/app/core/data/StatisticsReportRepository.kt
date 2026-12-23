@@ -44,7 +44,7 @@ internal class StatisticsReportRepository(private val db: FoldLedgerDatabase) : 
         val bins = range.bins()
         val ranges = (bins + listOf(current.start to current.end, previous.start to previous.end))
             .map { (start, end) -> epoch(start, zone) to epoch(end, zone) }
-        return db.invalidationTracker.createFlow("transactions", "categories", "refund_links").map {
+        return db.invalidationTracker.createFlow("transactions", "categories", "refund_links", "claims", "claim_prefs").map {
             val (rows, categories) = db.withTransaction {
                 val overrides = refunds.read().overrides(ranges.minOf { it.first }, ranges.maxOf { it.second })
                 val query = statsBucketQuery(ranges, countedOnly = true, refundOverrides = overrides)
@@ -126,7 +126,7 @@ internal class StatisticsReportRepository(private val db: FoldLedgerDatabase) : 
                 statement.bindLong(index * 3 + 3, offset)
             }
         }
-        return db.invalidationTracker.createFlow("transactions", "refund_links").map {
+        return db.invalidationTracker.createFlow("transactions", "refund_links", "claims", "claim_prefs").map {
             db.withTransaction {
                 val startMs = start.toEpochMilli()
                 val endMs = end.toEpochMilli()

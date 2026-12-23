@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.ExperimentalSerializationApi
+import com.foldledger.app.core.reimbursement.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -61,7 +62,8 @@ class BackupRestoreRepository internal constructor(
     private val preferencesStore: UserPreferencesStore,
     private val customImageStore: SubscriptionCustomImageStore? = null,
     private val moneyFlowImageStore: MoneyFlowImageStore? = null,
-    private val billIcons: LocalBillIcons? = null
+    private val billIcons: LocalBillIcons? = null,
+    private val receipts: ReceiptStore? = null
 ) {
     constructor(
         database: FoldLedgerDatabase,
@@ -156,6 +158,7 @@ class BackupRestoreRepository internal constructor(
                     assetPreferences = assetAccountDao.preferences(),
                     assetAccounts = accounts,
                     transactionAssets = assetAccountDao.getAllTransactionAssetsOnce(),
+                    reimbursement = ClaimRepository(database).backup().let { receipts?.pack(it) ?: it },
                     assetTransfers = assetAccountDao.getAllTransfersOnce(),
                     scheduledRules = scheduledTransactionDao.getAllRulesOnce(),
                     scheduledRuns = scheduledTransactionDao.getAllRunsOnce()
@@ -492,6 +495,15 @@ class BackupRestoreRepository internal constructor(
             }
         }
 
+        val reimbursement = domainV13Check.reimbursement
+        if (runCatching {
+            validateClaims(reimbursement, payload.transactions.asSequence().filter {
+                !it.isDeleted && it.type == TransactionType.EXPENSE && it.amountMinor > 0 && it.currencyCode == "CNY"
+            }.map { it.id }.toSet(), domainV13Check.assetAccounts.filter {
+                it.accountGroup == com.foldledger.app.core.database.entity.AccountGroup.FUND
+            }.map { it.id }.toSet())
+        }.isFailure) return BackupInspectionResult.Invalid("项目报销记录、批次金额或收款账户无效")
+
         val noteStatKeys = HashSet<Pair<Long, String>>(payload.noteUsageStats.size)
         for (stat in payload.noteUsageStats) {
             if (stat.categoryId !in catById) {
@@ -686,6 +698,7 @@ class BackupRestoreRepository internal constructor(
             moneyFlowDao.deleteAllTitleHistory()
             scheduledTransactionDao.deleteAllRuns()
             scheduledTransactionDao.deleteAllRules()
+            ClaimRepository(database).clear()
             assetAccountDao.deleteAllTransfers()
             assetAccountDao.deleteAllTransactionAssets()
             assetAccountDao.deleteAllAccounts()
@@ -839,6 +852,7 @@ class BackupRestoreRepository internal constructor(
             if (domainV13.assetAccounts.isNotEmpty()) assetAccountDao.insertAccounts(domainV13.assetAccounts)
             if (domainV13.transactionAssets.isNotEmpty()) assetAccountDao.bindTransactionAssets(domainV13.transactionAssets)
             if (domainV13.assetTransfers.isNotEmpty()) assetAccountDao.insertTransfers(domainV13.assetTransfers)
+            ClaimRepository(database).restore(receipts?.unpack(domainV13.reimbursement) ?: domainV13.reimbursement)
             if (domainV13.scheduledRules.isNotEmpty()) scheduledTransactionDao.insertRules(domainV13.scheduledRules)
             if (domainV13.scheduledRuns.isNotEmpty()) scheduledTransactionDao.insertRuns(domainV13.scheduledRuns)
             if (moneyFlowBackup.contacts.isNotEmpty()) moneyFlowDao.insertContacts(moneyFlowBackup.contacts)

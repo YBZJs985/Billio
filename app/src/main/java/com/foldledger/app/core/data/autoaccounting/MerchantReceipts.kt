@@ -111,8 +111,8 @@ internal object MerchantReceipts {
      */
     fun amount(fields: ReceiptFields): Long? {
         val labelled = fields.amounts.mapNotNull { PaymentReceiptRules.parseMinor(it.trim()) }
-        val inline = fields.visibleTokens.mapNotNull { line ->
-            amountPattern.find(line)?.groupValues?.get(1)?.let { PaymentReceiptRules.parseMinor(it.trim()) }
+        val inline = fields.visibleTokens.flatMap { line ->
+            amountPattern.findAll(line).mapNotNull { PaymentReceiptRules.parseMinor(it.groupValues[1]) }.toList()
         }
         val all = (labelled + inline).filter { it > 0L }.distinct()
         if (all.size == 1) return all.single()
@@ -124,23 +124,28 @@ internal object MerchantReceipts {
     fun match(pkg: String, fields: ReceiptFields, time: Long, visitId: String): ParsedPaymentSignal? {
         val brand = apps[pkg] ?: return null
         val source = PaymentSource.MERCHANT_APP
-        val tokens = fields.visibleTokens.map { it.trim() }
+        val shopping = pkg in ShoppingReceipt.packages
+        val tokens = fields.visibleTokens.flatMap {
+            val line = it.trim()
+            if (shopping) ShoppingReceipt.splitResult(line) ?: listOf(line) else listOf(line)
+        }
         // HISTORY 说明页面标题/标签像“订单详情/账单详情”。这类页面只有在同时具备订单号、已支付状态、
         // 店铺/商品与唯一实付金额时才按“已支付订单页”接受；否则一律拒绝（既有负例：成功文案+订单详情 不记账）。
         val historyLike = fields.excluded && fields.exclusion == ReceiptExclusion.HISTORY
         if (fields.excluded && !historyLike) return null
         if (tokens.any(rejected::containsMatchIn)) return null
-        val successTokens = tokens.count { it in successPageStates }
+        val successTokens = tokens.count { it in successPageStates || (shopping && it in ShoppingReceipt.states) }
+        if (shopping && tokens.any { Regex("待扣款|扣款失败|扣款中|待还款|还款成功|即将扣款|未付款|未扣款|预计扣款|退款完成|退款处理中").containsMatchIn(it) }) return null
         if (successTokens > 1) return null
         val paidTokens = tokens.count { it in paidStates }
         val detail = storeName(tokens)
         val id = values(tokens, ids).singleOrNull()?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{6,64}")) && it.any(Char::isDigit) }
-        val amount = amount(fields) ?: return null
+        val amount = amount(fields.copy(visibleTokens = tokens)) ?: return null
         val strictSuccess = !historyLike && successTokens == 1 && !fields.multipleCurrencyNodes
         // 订单页：必须有订单号 + 已支付状态 + 店铺/商品，防止历史列表或详情页重复记账。
         val paidOrder = paidTokens >= 1 && id != null && detail != null
         if (!strictSuccess && !paidOrder) return null
-        if (id == null && tokens.none { it in completion }) return null
+        if (id == null && tokens.none { it in completion || (shopping && it in setOf("查看订单详情页", "查看拼单详情", "返回拼多多", "返回京东", "查看详情")) }) return null
         val reference = id?.let { PaymentReceiptRules.identityKey(source, "$pkg:$it") }
         val key = reference ?: PaymentReceiptRules.identityKey(source, "$pkg:$amount:$detail:${visitId}")
         return ParsedPaymentSignal("merchant-app-receipt", source.packageName, TransactionType.EXPENSE,

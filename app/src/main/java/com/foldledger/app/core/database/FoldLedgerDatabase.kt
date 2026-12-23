@@ -1,6 +1,7 @@
 package com.foldledger.app.core.database
 
 import android.content.Context
+import com.foldledger.app.core.reimbursement.*
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -63,6 +64,7 @@ import com.foldledger.app.core.database.entity.TransactionLedgerEntity
  */
 @Database(
     entities = [
+        ClaimPrefs::class, ClaimProject::class, ClaimCategory::class, ClaimBatch::class, Claim::class,
         CategoryEntity::class,
         TransactionEntity::class,
         MerchantIconRule::class,
@@ -100,12 +102,13 @@ import com.foldledger.app.core.database.entity.TransactionLedgerEntity
         MoneyFlowTitleHistoryEntity::class,
         com.foldledger.app.core.ai.ChatMessage::class
     ],
-    version = 20,
+    version = 21,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class FoldLedgerDatabase : RoomDatabase() {
 
+    internal abstract fun claimDao(): ClaimDao
     abstract fun chatStore(): com.foldledger.app.core.ai.ChatStore
     abstract fun categoryDao(): CategoryDao
     abstract fun icons(): MerchantIconDao
@@ -652,6 +655,10 @@ abstract class FoldLedgerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) = migrateClaims(db)
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -671,7 +678,7 @@ abstract class FoldLedgerDatabase : RoomDatabase() {
             MIGRATION_16_17,
             MIGRATION_17_18,
             MIGRATION_18_19,
-            MIGRATION_19_20
+            MIGRATION_19_20, MIGRATION_20_21
         )
 
         fun create(context: Context): FoldLedgerDatabase {
@@ -688,8 +695,10 @@ abstract class FoldLedgerDatabase : RoomDatabase() {
     }
 
     internal object ForeignKeyEnableCallback : Callback() {
+        override fun onCreate(db: SupportSQLiteDatabase) = seedClaims(db)
         override fun onOpen(db: SupportSQLiteDatabase) {
             super.onOpen(db)
+            installClaimGuards(db)
             db.execSQL("PRAGMA foreign_keys=ON;")
         }
     }

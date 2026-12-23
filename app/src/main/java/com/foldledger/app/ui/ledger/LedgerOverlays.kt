@@ -227,6 +227,10 @@ internal fun LedgerTransactionActionDialog(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     BillSummary(transaction, timeLabel, openPicker = { picking.value = true })
+                    if (transaction.type == TransactionType.EXPENSE && open)
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            com.foldledger.app.ui.reimbursement.LocalClaimInline provides embedded
+                        ) { com.foldledger.app.ui.reimbursement.ClaimBillSection(transaction.id) }
                     BillActions(
                         refunds = onManageRefunds,
                         time = onConsumptionTime,
@@ -309,7 +313,7 @@ internal fun BillSummary(transaction: PreviewTransaction, date: String, openPick
         }
         return
     }
-    val hasRefundOffset = transaction.netMinor != null && transaction.netMinor < transaction.amountMinor
+    val hasRefundOffset = com.foldledger.app.ui.reimbursement.LocalClaims.current.byId[transaction.id] == null && transaction.netMinor != null && transaction.netMinor < transaction.amountMinor
 
     Column(
         modifier = Modifier

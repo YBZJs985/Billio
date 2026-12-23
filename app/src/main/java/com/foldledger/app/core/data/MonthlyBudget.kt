@@ -28,7 +28,7 @@ data class MonthlyBudget(val amount: Long = 0, val firstDay: Int = 1) {
         if (amount == 0L) return flowOf(cycle)
         val start = cycle.start.atStartOfDay(zone).toInstant().toEpochMilli()
         val end = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        return db.invalidationTracker.createFlow("transactions", "refund_links").map {
+        return db.invalidationTracker.createFlow("transactions", "refund_links", "claims", "claim_prefs").map {
             db.withTransaction {
                 val refunds = RefundRepository(db).read(end)
                 val query = statsBucketQuery(listOf(start to end), budgetOnly = true,

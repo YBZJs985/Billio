@@ -31,6 +31,8 @@ import com.foldledger.app.core.designsystem.FoldLedgerDesignTheme
 import com.foldledger.app.core.model.TransactionType
 import com.foldledger.app.ui.designpreview.LocalPreviewFontSet
 import com.foldledger.app.ui.designpreview.PreviewScreenshotHelper
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -138,7 +140,24 @@ class MoneyFlowAdaptiveVisualRenderTest {
     @After
     fun tearDown() {
         FoldLedgerColors.darkMode.value = false
-        db.close()
+        // The test constructs the VM directly, outside the Activity's ViewModelStore.
+        if (::vm.isInitialized) stopCollecting(vm)
+        if (::db.isInitialized) db.close()
+    }
+
+    private fun awaitRoom(condition: () -> Boolean) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.runOnUiThread {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
+            condition()
+        }
+    }
+
+    private fun stopCollecting(model: MoneyFlowViewModel) {
+        val job = model.viewModelScope.coroutineContext.job
+        composeRule.runOnIdle { job.cancel() }
+        awaitRoom { job.isCompleted }
     }
 
     private fun renderPosture(
@@ -174,6 +193,8 @@ class MoneyFlowAdaptiveVisualRenderTest {
                 }
             }
         }
+        // Compose idle does not imply that Room has emitted the initial snapshot.
+        awaitRoom { vm.snapshot.value != null }
         composeRule.waitForIdle()
         afterRender()
         composeRule.waitForIdle()
@@ -312,6 +333,7 @@ class MoneyFlowAdaptiveVisualRenderTest {
                         }
                     }
                 }
+                awaitRoom { emptyVm.snapshot.value != null }
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("money_flow_empty_state").assertIsDisplayed()
                 PreviewScreenshotHelper.captureActivityContentScreenshot(
@@ -321,6 +343,7 @@ class MoneyFlowAdaptiveVisualRenderTest {
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("save_item_btn").assertIsDisplayed()
             } finally {
+                stopCollecting(emptyVm)
                 emptyDb.close()
             }
         }

@@ -147,11 +147,15 @@ internal class AutoAccountingRepository(
     suspend fun confirmSilently(id: Long): AutoAccountingReceipt? = db.withTransaction {
         val record = pending.getById(id)?.takeIf { it.status == PendingAutoRecordStatus.PENDING }
             ?: return@withTransaction null
-        if (record.possibleId != null || record.amountMinor <= 0L) return@withTransaction null
+        if ((record.sourcePackage == PaymentSource.MERCHANT_APP.packageName && record.paymentChannel == null) || record.possibleId != null || record.amountMinor <= 0L) return@withTransaction null
+        if (record.ruleId in setOf(AlipayFamily.REVIEW, AlipayFamily.SCREEN) ||
+            (record.ruleId != AlipayFamily.PAYER && AlipayFamily.contains(record.paymentChannel))) return@withTransaction null
+        // A transfer may be between one's own accounts. Marketplace settlements may have a second notice.
+        if (record.ruleId in setOf(IncomeNotice.BANK, IncomeNotice.WALLET, IncomeNotice.SALE)) return@withTransaction null
         val all = categories.getAllActiveOnce()
         val initial = PaymentDraft(record)
         val primary = validCategory(initial.primaryId, null, record.detectedType)
-            ?: (if (record.detectedType == TransactionType.INCOME) packetCategory(all)?.first
+            ?: (if (record.detectedType == TransactionType.INCOME) incomeCategory(all, record.ruleId)?.first
                 else PaymentCategoryClassifier.fallbackPrimary(all))
             ?: return@withTransaction null
         val child = validCategory(initial.childId, primary.id, record.detectedType)
@@ -214,6 +218,7 @@ internal class AutoAccountingRepository(
         val accounts = db.assetAccountDao().getAllAccountsOnce().filter { it.canMatchPayments() && it.pocket == null }
         val matches = com.foldledger.app.core.data.assets.matchingAccounts(accounts, channel.orEmpty())
         val matched = when {
+            AlipayFamily.contains(channel) || record.ruleId in setOf(AlipayFamily.REVIEW, AlipayFamily.SCREEN) -> null
             matches.isNotEmpty() -> matches.singleOrNull()
             channel != null && Regex("尾号|银行|储蓄卡|信用卡|花呗|白条|月付|分付|唯品花|任性付|拿去花|分期乐").containsMatchIn(channel) -> null
             else -> accounts.singleOrNull { it.kindType == matchedAssetKind }
@@ -260,9 +265,17 @@ internal class AutoAccountingRepository(
         restored
     }
 
-    private fun packetCategory(all: List<CategoryEntity>): Pair<CategoryEntity,Long?>? {
+    private fun incomeCategory(all: List<CategoryEntity>, rule: String): Pair<CategoryEntity,Long?>? {
         val income = all.filter { it.type == TransactionType.INCOME && !it.isArchived }
-        for (name in listOf("红包","礼金","人情","人情往来","其他","其他收入")) {
+        val labels = when (rule) {
+            IncomeNotice.SALARY -> listOf("工资", "薪资", "工资薪金")
+            IncomeNotice.INTEREST -> listOf("利息", "结息")
+            IncomeNotice.SALE -> listOf("二手", "闲置", "闲鱼")
+            IncomeNotice.COLLECTION -> listOf("经营收入", "收款")
+            IncomeNotice.WALLET, IncomeNotice.BANK -> emptyList()
+            else -> listOf("红包", "礼金", "人情", "人情往来")
+        }
+        for (name in labels + listOf("其他", "其他收入")) {
             val hit = income.firstOrNull { it.name == name } ?: continue
             if (hit.parentId == null) return hit to null
             val parent = income.firstOrNull { it.id == hit.parentId && it.parentId == null } ?: continue
@@ -273,7 +286,7 @@ internal class AutoAccountingRepository(
 
     private suspend fun recommend(signal: ParsedPaymentSignal): Pair<Long?, Long?> {
         if (signal.detectedType == TransactionType.INCOME) {
-            val choice = packetCategory(categories.getAllActiveOnce())
+            val choice = incomeCategory(categories.getAllActiveOnce(), signal.ruleId)
             return choice?.first?.id to choice?.second
         }
         val merchant = signal.merchant

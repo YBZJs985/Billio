@@ -30,7 +30,7 @@ internal class ConsumptionTimeRepository(private val db: FoldLedgerDatabase) {
 
     fun report(range: ReportRange, today: LocalDate, zone: ZoneId) = statistics.observe(range, today, zone)
 
-    fun observeBill(id: Long) = db.invalidationTracker.createFlow("transactions", "refund_links", "consumption_time_profile").map {
+    fun observeBill(id: Long) = db.invalidationTracker.createFlow("transactions", "refund_links", "claims", "claim_prefs", "consumption_time_profile").map {
         db.withTransaction {
             val row = db.transactionDao().getById(id)?.takeIf { !it.isDeleted && it.type == TransactionType.EXPENSE }
                 ?: return@withTransaction null

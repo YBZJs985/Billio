@@ -18,6 +18,52 @@
 
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
 
+        <activity android:name=".widget.WidgetSettingsActivity" android:exported="true"
+            android:excludeFromRecents="true" android:taskAffinity="" android:label="@string/widget_settings">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver android:name=".widget.ShortWidget" android:exported="false" android:label="@string/widget_short">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_short" />
+        </receiver>
+
+        <receiver android:name=".widget.SquareWidget" android:exported="false" android:label="@string/widget_square">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_square" />
+        </receiver>
+
+        <receiver android:name=".widget.WideWidget" android:exported="false" android:label="@string/widget_wide">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wide" />
+        </receiver>
+
+        <receiver android:name=".widget.PanelWidget" android:exported="false" android:label="@string/widget_panel">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_panel" />
+        </receiver>
+
+        <receiver android:name=".widget.WidgetClock" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.CONFIGURATION_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -57,6 +103,11 @@
                 android:value="1,8" />
         </service>
 
+        <provider android:name=".core.reimbursement.ReceiptProvider"
+            android:authorities="${applicationId}.receipts"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/receipt_paths" />
+        </provider>
         <provider
             android:name=".core.data.autoaccounting.PaymentDiagnosticFileProvider"
             android:authorities="${applicationId}.payment-diagnostics"

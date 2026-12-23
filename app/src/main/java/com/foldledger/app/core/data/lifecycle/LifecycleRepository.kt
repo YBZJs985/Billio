@@ -33,7 +33,7 @@ internal class LifecycleRepository(private val database: FoldLedgerDatabase) {
     private val dao = database.lifecycleDao()
     private val refunds = RefundRepository(database)
 
-    fun observePurchaseRecommendations() = database.invalidationTracker.createFlow("transactions", "categories", "lifecycle_links", "refund_links")
+    fun observePurchaseRecommendations() = database.invalidationTracker.createFlow("transactions", "categories", "lifecycle_links", "refund_links", "claims", "claim_prefs")
         .map {
             database.withTransaction {
                 val projection = refunds.read()
@@ -47,7 +47,7 @@ internal class LifecycleRepository(private val database: FoldLedgerDatabase) {
     private val diningIcons = listOf("dining", "meal", "lunch_box", "group_meal", "takeout", "drink", "coffee", "milk_tea", "cake", "snack")
 
     fun observe(today: LocalDate, zone: ZoneId) = database.invalidationTracker.createFlow(
-        "lifecycle_items", "lifecycle_links", "lifecycle_photos", "transactions", "categories", "refund_links"
+        "lifecycle_items", "lifecycle_links", "lifecycle_photos", "transactions", "categories", "refund_links", "claims", "claim_prefs"
     ).map { read() }.distinctUntilChanged().map { (items, links, bills, credits, photos) ->
         LifecycleEngine(today.toEpochDay(), zone).project(items, links, bills, credits, photos)
     }.flowOn(Dispatchers.Default)

@@ -192,14 +192,14 @@ fun RedesignImeNoteScreen(
                 onBackToKeypad = { onBackToKeypad(noteText) }
             )
 
-            if (imeSpec.shouldUseHorizontalImeSplit) {
+            if (!draft.transfer && imeSpec.shouldUseHorizontalImeSplit) {
                 RedesignHorizontalImeLayout(
                     imeSpec = imeSpec,
                     draft = draft,
                     category = selectedCategory,
                     noteFieldValue = noteFieldValue,
-                    suggestions = resolvedSuggestions,
-                    categoryRecommendations = categoryRecommendations,
+                    suggestions = if (draft.transfer) emptyList() else resolvedSuggestions,
+                    categoryRecommendations = if (draft.transfer) emptyList() else categoryRecommendations,
                     onApplyRecommendedCategory = onApplyRecommendedCategory,
                     useLiveTextField = !showSimulatedImeRegion,
                     onFieldValueChange = ::updateFieldValue,
@@ -213,8 +213,8 @@ fun RedesignImeNoteScreen(
                     draft = draft,
                     category = selectedCategory,
                     noteFieldValue = noteFieldValue,
-                    suggestions = resolvedSuggestions,
-                    categoryRecommendations = categoryRecommendations,
+                    suggestions = if (draft.transfer) emptyList() else resolvedSuggestions,
+                    categoryRecommendations = if (draft.transfer) emptyList() else categoryRecommendations,
                     onApplyRecommendedCategory = onApplyRecommendedCategory,
                     useLiveTextField = !showSimulatedImeRegion,
                     onFieldValueChange = ::updateFieldValue,
@@ -282,7 +282,7 @@ private fun ImeTopUtilityBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = if (draft.type == TransactionType.EXPENSE) "支出" else "收入",
+                text = if (draft.transfer) "转账" else if (draft.type == TransactionType.EXPENSE) "支出" else "收入",
                 style = TextStyle(
                     fontFamily = fonts.sans,
                     fontWeight = FontWeight.Medium,
@@ -538,7 +538,7 @@ private fun ImeSummaryHeader(
     category: PreviewCategory
 ) {
     val fonts = LocalPreviewFontSet.current
-    val label = if (draft.selectedSubCategory != null) {
+    val label = if (draft.transfer) "账户转账" else if (draft.selectedSubCategory != null) {
         "${category.name} · ${draft.selectedSubCategory}"
     } else {
         category.name
@@ -554,7 +554,7 @@ private fun ImeSummaryHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            com.foldledger.app.ui.ledger.DraftBadge(draft, category)
+            if (!draft.transfer) com.foldledger.app.ui.ledger.DraftBadge(draft, category)
             Text(
                 text = label,
                 style = TextStyle(

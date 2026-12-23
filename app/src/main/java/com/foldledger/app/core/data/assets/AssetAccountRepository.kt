@@ -16,6 +16,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+// Credit settlements carry cycle state. Imported records belong to their rollback batch.
+internal val AssetTransferEntity.canDeleteIndividually: Boolean
+    get() = transferKind == TransferKind.TRANSFER && originKey?.startsWith("qianji:") != true
+
 data class AssetAccountOverview(
     val account: AssetAccountEntity,
     val currentBalanceMinor: Long,
@@ -40,7 +44,8 @@ data class AssetPortfolioSnapshot(
     val prefs: AssetPreferences = AssetPreferences(),
     val installments: Long = 0,
     val claims: Long = 0,
-    val payables: Long = 0
+    val payables: Long = 0,
+    val pendingClaims: Long = 0
 ) {
     val freeFundsMinor get() = groupBalance(AccountGroup.FUND)
     val reservedMinor get() = groupBalance(AccountGroup.SAVINGS_POCKET)
@@ -122,7 +127,7 @@ class AssetAccountRepository(
 
     fun observePortfolio(includeArchived: Boolean = false): Flow<AssetPortfolioSnapshot> =
         database.invalidationTracker.createFlow(
-            "asset_accounts", "asset_preferences", "transactions", "transaction_assets", "asset_transfers",
+            "claim_batches", "claim_prefs", "claims", "asset_accounts", "asset_preferences", "transactions", "transaction_assets", "asset_transfers",
             "money_flow_items", "money_flow_settlements", "money_flow_allocations", "money_flow_contacts"
         ).map { snapshot(includeArchived) }.distinctUntilChanged()
 
@@ -143,6 +148,10 @@ class AssetAccountRepository(
         val positions = if (prefs.includeClaims) movement.getSnapshotOnce() else null
         val principal = movement.principalEventsOnce().groupBy { it.assetAccountId }
         val flows = dao.flows().associateBy { it.assetId }
+        val reimbursement = database.claimDao()
+        val receipts = reimbursement.batches().groupBy { it.accountId }
+        val pending = if (reimbursement.prefs().firstOrNull()?.netWorth == true)
+            reimbursement.costs().filter { it.actual == null }.sumMinorOf { it.amount } else 0L
         val transfers = dao.deltas().associateBy { it.assetId }
         val rows = dao.getAllAccountsOnce().filter { includeArchived || !it.isArchived }.map { a ->
             val flow = flows[a.id]
@@ -156,17 +165,17 @@ class AssetAccountRepository(
                 }
             }
             val balance = Math.addExact(Math.addExact(a.initialBalanceMinor, income - expense),
-                Math.addExact(transfers[a.id]?.deltaMinor ?: 0L, cash))
+                Math.addExact(transfers[a.id]?.deltaMinor ?: 0L, Math.addExact(cash, receipts[a.id].orEmpty().sumMinorOf { it.total })))
             AssetAccountOverview(a, balance, expense, income, flow?.txCount ?: 0)
         }
         val counted = rows.filter { !it.account.isArchived && it.account.includeInNetWorth }
         val installments = counted.filter { it.isCreditCard }.sumMinorOf { it.account.installmentRemainingMinor }
         val claims = positions?.let { it.totalLentOutRemainingMinor + it.totalReceivableRemainingMinor } ?: 0L
         val payables = positions?.totalBorrowedInRemainingMinor ?: 0L
-        val assets = counted.sumMinorOf { it.currentBalanceMinor.coerceAtLeast(0L) } + claims
+        val assets = counted.sumMinorOf { it.currentBalanceMinor.coerceAtLeast(0L) } + claims + pending
         val liabilities = counted.sumMinorOf { -it.currentBalanceMinor.coerceAtMost(0L) } + payables +
             if (prefs.includeInstallments) installments else 0L
-        AssetPortfolioSnapshot(rows, assets, liabilities, assets - liabilities, dao.recent(), prefs, installments, claims, payables)
+        AssetPortfolioSnapshot(rows, assets, liabilities, assets - liabilities, dao.recent(), prefs, installments, claims, payables, pending)
     }
 
     suspend fun saveAccount(input: AssetAccountEntity): Long = atomic {
@@ -348,6 +357,7 @@ class AssetAccountRepository(
             require(dao.getAllAccountsOnce().none { it.pocket?.autoDepositSourceAccountId == accountId }) { "请先更换荷包的扣款账户" }
             require(dao.getAllAccountsOnce().none { it.autoRepaySourceAccountId == accountId && it.autoRepayEnabled }) { "请先更换信用账户的扣款账户" }
             require(dao.getAllTransfersOnce().none { it.fromAssetId == accountId || it.toAssetId == accountId }) { "该账户有转账记录，删除会改变对方余额" }
+            require(database.claimDao().batches().none { it.accountId == accountId }) { "该账户有报销回款，请先撤销对应核销" }
             dao.deleteAccount(accountId)
         }
     }
@@ -416,8 +426,15 @@ class AssetAccountRepository(
         }
     }
 
-    suspend fun deleteTransfer(transferId: Long) {
-        dao.deleteTransfer(transferId)
+    suspend fun deleteTransfer(expected: AssetTransferEntity) = database.withTransaction {
+        val current = requireNotNull(dao.transferById(expected.id)) { "这笔转账已不存在" }
+        require(current == expected && current.canDeleteIndividually) { "记录已变化，请重新核对" }
+        val target = requireNotNull(dao.getById(current.toAssetId))
+        if (target.accountGroup == AccountGroup.SAVINGS_POCKET) {
+            val balance = snapshot(includeArchived = true).accounts.single { it.account.id == target.id }.currentBalanceMinor
+            require(balance >= current.amountMinor) { "荷包余额不足，无法撤回这笔转入" }
+        }
+        dao.deleteTransfer(current.id)
     }
 
     suspend fun bindTransaction(transactionId: Long, assetId: Long?) {

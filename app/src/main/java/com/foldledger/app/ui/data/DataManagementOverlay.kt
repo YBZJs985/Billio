@@ -105,7 +105,7 @@ internal fun DataManagementEntryCard(
         SettingsCard {
             FoldLedgerPrimaryButton("备份、恢复与导出", onOpenDataManagement,
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("entry_backup_manage_btn"))
-            FoldLedgerBody("钱迹、微信、支付宝及银行流水自动去重导入" + if (batchCount > 0) " · $batchCount 个批次" else "", secondary = true)
+            FoldLedgerBody("小星记账、钱迹、微信、支付宝及银行流水自动去重导入" + if (batchCount > 0) " · $batchCount 个批次" else "", secondary = true)
             FoldLedgerSecondaryButton("导入历史账单", onStartQuickImport,
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("entry_import_bills_btn"))
         }
@@ -372,7 +372,7 @@ private fun DataActionCardsColumn(
             FoldLedgerIconBadge(PreviewIconKey.TRANSFER, FoldLedgerTint.GOLD, size = 34.dp, iconSize = 17.dp)
             Column(Modifier.weight(1f)) {
                 FoldLedgerHeading("导入历史账单")
-                Text("钱迹、微信、支付宝及银行流水自动去重导入", fontSize = 11.5.sp, color = RedesignTokens.InkMuted)
+                Text("小星记账、钱迹、微信、支付宝及银行流水自动去重导入", fontSize = 11.5.sp, color = RedesignTokens.InkMuted)
             }
         }
         FoldLedgerSecondaryButton("选择账单文件", onOpenImportWizard,

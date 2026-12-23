@@ -7,6 +7,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
 
+internal const val XIAOXING_ACCOUNT_NOTE = "小星记账历史流水 · "
 internal const val QIANJI_ACCOUNT_NOTE = "钱迹历史流水 · "
 
 @Serializable enum class AccountGroup { FUND, CREDIT, PREPAID, SAVINGS_POCKET }

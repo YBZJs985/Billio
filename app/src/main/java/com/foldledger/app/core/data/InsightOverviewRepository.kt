@@ -50,7 +50,7 @@ internal class InsightOverviewRepository(private val db: FoldLedgerDatabase) {
     private val refunds = RefundRepository(db)
 
     fun observe(today: LocalDate, zone: ZoneId) = db.invalidationTracker.createFlow(
-        "transactions", "refund_links", "consumption_time_profile"
+        "transactions", "refund_links", "claims", "claim_prefs", "consumption_time_profile"
     ).map {
         val through = today.plusDays(1)
         fun epoch(day: LocalDate) = day.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -77,7 +77,7 @@ internal class InsightOverviewRepository(private val db: FoldLedgerDatabase) {
 
     /** Keep unlinked credits visible. They are cash receipts even if the source was removed. */
     fun receipts(zone: ZoneId, before: Pair<Long, Long>?) = db.invalidationTracker.createFlow(
-        "transactions", "refund_links"
+        "transactions", "refund_links", "claims", "claim_prefs"
     ).map {
         db.withTransaction { readReceipts(zone, before, System.currentTimeMillis() + 1L) }
     }.distinctUntilChanged().flowOn(Dispatchers.Default)

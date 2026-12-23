@@ -170,23 +170,23 @@ internal fun UpgradeCard(version:String,size:Long?,notes:String,loading:UpdateSt
                     Text((if (patch) "  补丁" else "  当前 v"+com.foldledger.app.BuildConfig.VERSION_NAME)+(size?.let { " · "+mb(it)+" MB" } ?: ""),
                         fontSize=13.sp,color=U.light)
                 }
-                Box(Modifier.padding(vertical=18.dp).fillMaxWidth().height(.5.dp).background(U.versionLine))
+                Box(Modifier.padding(vertical=12.dp).fillMaxWidth().height(.5.dp).background(U.versionLine))
                 if(!installed) {
                     val scroll=rememberScrollState()
                     val fade by animateFloatAsState(if(loading==null) 1f else .58f,tween(U.duration),label="notes")
                     Box(Modifier.fillMaxWidth().graphicsLayer { alpha=fade }) {
-                        Column(Modifier.heightIn(max=(height-330.dp).coerceIn(64.dp,220.dp)).verticalScroll(scroll),
-                            verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.heightIn(max=(height-310.dp).coerceIn(80.dp,300.dp)).verticalScroll(scroll),
+                            verticalArrangement=Arrangement.spacedBy(5.dp)) {
                             notes.lineSequence().map { it.trim().trimStart('•','-','·',' ') }.filter { it.isNotBlank() }.forEach { item ->
                                 Row {
-                                    Box(Modifier.padding(top=8.dp,end=10.dp).size(5.dp).background(U.yellow,CircleShape))
+                                    Box(Modifier.padding(top=7.dp,end=8.dp).size(4.dp).background(U.yellow,CircleShape))
                                     Text(buildAnnotatedString {
                                         if(listOf("新增","优化","修复").any(item::startsWith)) {
                                             withStyle(SpanStyle(fontWeight=FontWeight.SemiBold)) { append(item.take(2)) }
                                             append(" ")
                                             append(item.drop(2).trimStart())
                                         } else append(item)
-                                    },color=U.body,fontSize=14.sp,lineHeight=22.sp)
+                                    },color=U.body,fontSize=13.sp,lineHeight=18.sp)
                                 }
                             }
                         }

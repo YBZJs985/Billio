@@ -58,7 +58,7 @@ class LivingCostRepository(
         val queryEndMs = endDate.plusDays(1L).atStartOfDay(zoneId).toInstant().toEpochMilli()
 
         val baseDataFlow = combine(
-            database.invalidationTracker.createFlow("transactions", "refund_links").map {
+            database.invalidationTracker.createFlow("transactions", "refund_links", "claims", "claim_prefs").map {
                 database.withTransaction {
                     refunds.read().netExpenses(dao.runwayExpenses(queryStartMs, queryEndMs)).filter { it.amountMinor > 0L }
                 }

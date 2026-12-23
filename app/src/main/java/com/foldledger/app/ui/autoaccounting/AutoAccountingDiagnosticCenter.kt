@@ -145,6 +145,11 @@ internal fun AutoAccountingDiagnosticCenter(
                 Column(verticalArrangement = Arrangement.spacedBy(Workspace.ToolbarGap)) {
                     FoldLedgerSelectionRow("脱敏诊断记录", state.feedbackEnabled,
                         diagnostics::setFeedbackEnabled, horizontalPadding = 0.dp)
+                    if (state.feedbackEnabled) {
+                        FoldLedgerSelectionRow("保留扣款通知详情", state.noticeDetails,
+                            diagnostics::setNoticeDetails, horizontalPadding = 0.dp)
+                        FoldLedgerBody("已识别的扣款通知会隐藏金额，保留商户和卡尾号。关闭后清除这些详情。", secondary = true)
+                    }
                     HorizontalDivider(color = Colors.SubtleDivider, thickness = Workspace.DividerThickness)
                 }
             }
@@ -220,7 +225,7 @@ internal fun AutoAccountingDiagnosticCenter(
 
         FoldLedgerConfirmDialog(
             title = "导出全部样本",
-            message = "脱敏版移除原文和交易编号。完整版保留支付页面与通知原文。",
+            message = "脱敏版隐藏金额并移除原始样本和交易编号。完整版保留支付页面与通知原文。",
             confirmText = "脱敏诊断数据", cancelText = "返回",
             onConfirm = { exportChoice = false; share(true) }, onDismiss = { exportChoice = false },
             open = exportChoice && open,

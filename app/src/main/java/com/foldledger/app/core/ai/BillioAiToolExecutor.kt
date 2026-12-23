@@ -42,14 +42,18 @@ internal class BillioAiToolExecutor(
     private val accounts = com.foldledger.app.core.data.assets.AssetAccountRepository(db, clock)
 
     suspend fun assetRequest(raw: String): Intent? =
-        assetIntent(raw, db.assetAccountDao().getAllAccountsOnce().filterNot { it.isArchived })
+        claimIntent(raw) ?: assetIntent(raw, db.assetAccountDao().getAllAccountsOnce().filterNot { it.isArchived })
+
+    private val claims = com.foldledger.app.core.reimbursement.ClaimRepository(db, clock)
+    suspend fun claimPlan(raw: String) = claims.plan(raw)
 
     suspend fun execute(raw:String, intent:Intent, key:String, source:String):Pair<ResultCard,ChatMessage> =
             db.withTransaction {
+                ensure(claimIntent(raw) == null || intent is AssetTool && intent.tool in claimTools, "报销请求与工具不符。")
                 val actions = LedgerActions(db,clock(),zone())
                 val result = if (intent is AssetTool) {
-                    ensure(assetRequest(raw) == intent, "账户指令与原话不符，请重新核对。")
-                    accounts.assetResult(intent, date(), "ai:$key")
+                    ensure(assetRequest(raw) == intent.copy(plan = null), "账户指令与原话不符，请重新核对。")
+                    if (intent.tool in claimTools) claims.claimResult(intent, date(), clock()) else accounts.assetResult(intent, date(), "ai:$key")
                 } else actions.run(intent,"turn-"+key)
                 val card = if (source == "local") result else actions.withWriteDetails(result)
                 val empty=source=="local" && intent is Lookup && card.count==0

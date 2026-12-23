@@ -1,6 +1,8 @@
 package com.foldledger.app.core.data
 
 import android.Manifest
+import kotlinx.coroutines.flow.map
+import androidx.room.withTransaction
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -54,15 +56,19 @@ internal fun parseReportTime(value: String?): ZonedDateTime? {
 
 // Use the same gross, counted expenses as the notification, including later-refunded purchases.
 internal fun FoldLedgerDatabase.observeDailyExpenses(now: ZonedDateTime) = reportWindow(now).let { (start, end) ->
-    transactionDao().observeStatsDetails(
-        start, end, TransactionType.EXPENSE, primaryId = null, subId = null,
-        limit = Int.MAX_VALUE, beforeMs = null, beforeId = null, directOnly = false
-    )
+    invalidationTracker.createFlow("transactions", "claims", "claim_prefs").map {
+        withTransaction {
+            val personal = RefundRepository(this@observeDailyExpenses).read().personal(start, end)
+            transactionDao().readMonthRows(start, end).filter { it.type == TransactionType.EXPENSE && it.includeInTotals }
+                .map { tx -> personal[tx.id]?.let { tx.copy(amountMinor = it) } ?: tx }.filter { it.amountMinor > 0 }
+        }
+    }
 }
 
 // Use the same counted gross expenses as the bill header, up to the notification instant.
 internal suspend fun FoldLedgerDatabase.dailyExpense(now: ZonedDateTime): DailyExpense {
-    val rows = transactionDao().readStatsBuckets(statsBucketQuery(listOf(reportWindow(now)), countedOnly = true))
+    val rows = transactionDao().readStatsBuckets(statsBucketQuery(listOf(reportWindow(now)), countedOnly = true,
+        refundOverrides = reportWindow(now).let { RefundRepository(this).read().personal(it.first, it.second) }))
         .filter { it.type == TransactionType.EXPENSE }
     return DailyExpense(rows.sumMinorOf { it.toTotal().totalMinor }, rows.sumOf { it.txCount })
 }

@@ -195,6 +195,28 @@ class BankNoticeAndDedupTest {
         assertNull(requireNotNull(repo.enqueue(anotherCardPush)).possibleId)
     }
 
+    @Test fun familyDebitAppAndSmsNeverDoubleBook() = runBlocking {
+        val now = System.currentTimeMillis()
+        com.foldledger.app.core.data.DefaultCategorySeeder.ensureSeeded(db) { now }
+        val app = requireNotNull(BankNoticeParser.parse("cmb.pb","招商银行","信用卡通知：您尾号8812的招行信用卡消费31.65人民币。"))
+        val sms = requireNotNull(BankNoticeParser.parse("com.miui.mms","招商银行信用卡",
+            "[4条]【招商银行】您尾号8812的招行信用卡12月23日07:37消费31.65人民币。★本提醒服务由招商银行提供"))
+        for ((i, pair) in listOf(app to sms, sms to app).withIndex()) {
+            val at = now + i * 900_000L
+            val first = requireNotNull(repo.enqueue(pair.first.toSignal("first$i",at)))
+            assertEquals(3165L,requireNotNull(repo.confirmSilently(first.id)).amountMinor)
+            val second = requireNotNull(repo.enqueue(pair.second.toSignal("second$i",at + 1000)))
+            assertEquals(first.id,second.possibleId)
+            assertNull(repo.confirmSilently(second.id))
+        }
+        val review = ParsedPaymentSignal(ruleId=AlipayFamily.REVIEW,sourcePackage=PaymentSource.ALIPAY.packageName,
+            detectedType=TransactionType.EXPENSE,amountMinor=1234L,merchant="早餐店",dedupKey="family-review",
+            capturedAtEpochMs=now, paymentChannel="亲情卡")
+        assertNull(repo.confirmSilently(requireNotNull(repo.enqueue(review)).id))
+        val payer = review.copy(ruleId=AlipayFamily.PAYER, dedupKey="family-debit", amountMinor=2800L)
+        assertNotNull(repo.confirmSilently(requireNotNull(repo.enqueue(payer)).id))
+    }
+
     @Test fun bankDraftAndSilentReceiptKeepNoteBlankUnlessEdited() = runBlocking {
         val now = System.currentTimeMillis()
         com.foldledger.app.core.data.DefaultCategorySeeder.ensureSeeded(db) { now }

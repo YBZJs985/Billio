@@ -152,7 +152,10 @@ internal fun PaymentSample.forExport(full: Boolean): PaymentSample {
     val meta = header.copy(disclosure = if (full) "FULL" else "REDACTED")
     if (full) return copy(header = meta)
     return PaymentSample(meta,events.map { event ->
-        event.copy(original = null,originalMerchant = null,originalProduct = null,
-            nodes = event.nodes.map { it.copy(original = null) })
+        event.copy(amount = null, reason = NoticeDiagnostics.maskFacts(event.reason),
+            original = null,originalMerchant = null,originalProduct = null,
+            nodes = event.nodes.map { node ->
+                node.copy(original = null, words = node.words.map(NoticeDiagnostics::mask))
+            })
     })
 }

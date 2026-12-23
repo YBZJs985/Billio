@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
 
     private val updates by viewModels<AppUpdateViewModel>()
     private var dailyReportAt by mutableStateOf<java.time.ZonedDateTime?>(null)
+    private val widgetEntry = MutableStateFlow<Pair<String, Long>?>(null)
     private val paymentTarget = MutableStateFlow(false)
     private val editTransactionTarget = MutableStateFlow<Long?>(null)
     private val scheduledTarget = MutableStateFlow(false)
@@ -84,6 +85,8 @@ class MainActivity : ComponentActivity() {
                         onCloseDailyReport = { dailyReportAt = null },
                         subscriptionTarget = subscriptionTarget,
                         onSubscriptionTargetHandled = { subscriptionTarget.value = null },
+                        widgetEntry = widgetEntry,
+                        onWidgetHandled = { widgetEntry.value = null },
                         paymentTarget = paymentTarget,
                         onPaymentTargetHandled = { paymentTarget.value = false },
                         editTransactionTarget = editTransactionTarget,
@@ -177,6 +180,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readTargets(intent: Intent?) {
+        val action = intent?.action
+        if (action == com.foldledger.app.widget.TODAY) dailyReportAt = java.time.ZonedDateTime.now()
+        if (action != null && com.foldledger.app.widget.widgetDestination(action) != null) {
+            dailyReportAt = null
+            widgetEntry.value = action to intent.getLongExtra("bill", -1L)
+        }
         if (intent?.action == DailyExpenseScheduler.OPEN_ACTION) {
             dailyReportAt = parseReportTime(intent.getStringExtra(DailyExpenseScheduler.REPORT_TIME))
         }

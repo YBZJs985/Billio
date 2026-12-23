@@ -79,6 +79,9 @@ internal class ToolGateway(private val http: Transport=HttpsTransport) {
         http.post(config,payload)
     })
     private val tools = linkedMapOf(
+        CLAIM_QUERY to ("查询项目报销金额、明细、待报销或已提交待打款，term 填项目名或空字符串" to "term"),
+        CLAIM_MARK to ("将刚才一笔转为报销或新记一笔明确报销的支出，term 填项目名或空字符串" to "term"),
+        CLAIM_SETTLE to ("已收到指定项目整批报销回款，term 填项目名" to "term"),
         POCKET_PAY to ("今天已从专款荷包实际支付的车险、月供等支出，amount 为原话的人民币金额" to "amount"),
         NET_WORTH to ("专款荷包进度或够不够、净资产、账户余额、信用待还或额度，term 填账户名或空字符串" to "term"),
         INTEREST to ("今日免息天数或最长免息卡，term 填卡名或空字符串" to "term"),
@@ -95,7 +98,7 @@ internal class ToolGateway(private val http: Transport=HttpsTransport) {
     fun deviceSchema()=tools.keys.joinToString("、")
 
     fun specialSchema(raw:String):String? {
-        val name=when {
+        val name=claimIntent(raw)?.tool ?: when {
             "荷包" in raw && Regex("攒|进度|多少|够|余额").containsMatchIn(raw) -> NET_WORTH
             "荷包" in raw && Regex("交了|缴了|付了|还了|核销").containsMatchIn(raw) -> POCKET_PAY
             "免息" in raw -> INTEREST
@@ -284,7 +287,7 @@ internal class ToolGateway(private val http: Transport=HttpsTransport) {
                 ?.takeIf { it.year in 1900..2200 } ?: throw Clarify("工具日期参数 $k 无效，未执行。")
             fun amount(k:String="amount")=Amounts.parse(str(k)) ?: throw Clarify("工具金额参数 $k 无效，未执行。")
             fun literal(k:String)=str(k).also { require(it.isNotBlank() && raw.contains(it,true)) }
-            if (!tool.startsWith("query_") && tool != INTERNAL) {
+            if (!tool.startsWith("query_") && tool != INTERNAL && tool !in claimTools) {
                 val input=NaturalText(raw)
                 require(!input.isQuestion && !input.requested && !input.followUp && !SpokenQueries.looksLikeQuery(raw))
                 require(!Regex("代收|余额|报销|分摊|转账|还没|没还|没借|不想|未付|未还|未借|[0-9][万千百亿kKwW]|多少|什么|哪|[?？]|如果|假如|没有|没付|别记|不要|预算|计划|打算|可能|还是|或者|不确定|下周|明天").containsMatchIn(raw))
@@ -293,6 +296,10 @@ internal class ToolGateway(private val http: Transport=HttpsTransport) {
                 if ("date" in keys && args.optString("date").isNotBlank()) require(date("date")<=today)
             }
             val parsed=when(tool) {
+                CLAIM_QUERY, CLAIM_MARK, CLAIM_SETTLE -> {
+                    require(str("term").let { it.isBlank() || it in raw })
+                    requireNotNull(claimIntent(raw)).also { require(it.tool == tool) }
+                }
                 NET_WORTH, INTEREST -> AssetTool(tool, raw)
                 POCKET_PAY, INTERNAL -> AssetTool(tool, raw, amount()).also { require(moneyIn(raw) == listOf(it.cents)) }
                 "create_transactions" -> entries(args.getJSONArray("entries"),raw,today)

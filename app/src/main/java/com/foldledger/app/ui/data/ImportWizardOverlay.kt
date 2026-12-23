@@ -34,7 +34,8 @@ import com.foldledger.app.ui.components.FoldLedgerMotion
 import com.foldledger.app.ui.components.flHorizontalScrollEdgeEffect
 import com.foldledger.app.ui.components.foldInteractionLayer
 import com.foldledger.app.ui.components.foldTactilePress
-import com.foldledger.app.core.data.importer.QianjiProfile
+import com.foldledger.app.core.data.importer.ImportDirection
+import com.foldledger.app.core.data.importer.ledgerImportSources
 import com.foldledger.app.core.data.importer.automaticImportSources
 import com.foldledger.app.core.data.importer.DuplicateStatus
 import androidx.compose.runtime.Composable
@@ -326,12 +327,12 @@ private fun SelectFileStep(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "钱迹、微信、支付宝、银行及记账表格",
+            text = "小星记账、钱迹、微信、支付宝、银行及记账表格",
             style = TextStyle(fontFamily = fonts.sans, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = RedesignTokens.InkPrimary)
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "支付流水选取后自动分类、去重并导入。支持 CSV 和 XLSX。",
+            text = "支付流水选取后自动分类、去重并导入。支持 CSV、XLSX 和小星 XLS。",
             style = TextStyle(fontFamily = fonts.sans, fontSize = 12.5.sp, color = RedesignTokens.InkSecondary)
         )
         Spacer(modifier = Modifier.height(18.dp))
@@ -375,8 +376,20 @@ private fun ColumnMappingStep(
             ColumnMappingSelectorRow("日期列", analysis.headers, mapping.dateCol) { col ->
                 onUpdateMapping(mapping.copy(dateCol = col))
             }
-            ColumnMappingSelectorRow("类型列", analysis.headers, mapping.typeCol) { col ->
-                onUpdateMapping(mapping.copy(typeCol = col))
+            if (analysis.sourceApp == "多工作表") {
+                Text("收支方向 · 按支出、收入工作表区分", color = RedesignTokens.InkSecondary, fontSize = 12.sp)
+            } else ColumnMappingSelectorRow("收支方向", analysis.headers, mapping.typeCol,
+                direction = mapping.direction, onDirection = { onUpdateMapping(mapping.copy(typeCol = null, direction = it)) }) { col ->
+                onUpdateMapping(mapping.copy(typeCol = col, direction = null))
+            }
+            if (!isBusy) {
+                val message = when {
+                    analysis.candidates.isNotEmpty() -> "支出 ${analysis.expenseCount} 笔 · 收入 ${analysis.incomeCount} 笔" +
+                        if (analysis.issues.isEmpty()) "" else " · 待核对 ${analysis.issues.size} 笔"
+                    mapping.typeCol == null && mapping.direction == null -> "同一张表有支出和收入时，请选择标有收支的列。"
+                    else -> analysis.issues.firstOrNull()?.reason.orEmpty()
+                }
+                if (message.isNotBlank()) Text(message, fontSize = 12.sp, color = RedesignTokens.InkSecondary)
             }
             ColumnMappingSelectorRow("金额列", analysis.headers, mapping.amountCol) { col ->
                 onUpdateMapping(mapping.copy(amountCol = col))
@@ -409,7 +422,7 @@ private fun ColumnMappingStep(
             leftLabel = "重选文件",
             rightLabel = "下一步：分类映射",
             leftEnabled = !isBusy,
-            rightEnabled = !isBusy && mapping.isReadyForImport && analysis.totalDataRows > 0,
+            rightEnabled = !isBusy && mapping.isReadyForImport && analysis.candidates.isNotEmpty(),
             onLeftClick = onBackPickFile,
             onRightClick = onNext
         )
@@ -421,14 +434,24 @@ private fun ColumnMappingSelectorRow(
     fieldName: String,
     headers: List<String>,
     selectedCol: Int?,
+    direction: ImportDirection? = null,
+    onDirection: ((ImportDirection) -> Unit)? = null,
     onSelect: (Int?) -> Unit
 ) {
     val fonts = LocalPreviewFontSet.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            text = fieldName,
+            text = if (onDirection != null && selectedCol != null)
+                "收支方向 · 按「${headers.getOrNull(selectedCol).orEmpty()}」列区分" else fieldName,
             style = TextStyle(fontFamily = fonts.sans, fontWeight = FontWeight.Medium, fontSize = 12.sp, color = RedesignTokens.InkSecondary)
         )
+        if (onDirection != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ImportDirection.entries.forEach { value ->
+                    FilterPillChip(label = value.label, selected = direction == value) { onDirection(value) }
+                }
+            }
+        }
         val colRowState = rememberLazyListState()
         LazyRow(
             state = colRowState,
@@ -437,8 +460,10 @@ private fun ColumnMappingSelectorRow(
                 .flHorizontalScrollEdgeEffect(colRowState),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            item(key = "none_$fieldName") {
-                FilterPillChip(label = "不绑定", selected = selectedCol == null) { onSelect(null) }
+            if (onDirection == null) {
+                item(key = "none_$fieldName") {
+                    FilterPillChip(label = "不绑定", selected = selectedCol == null) { onSelect(null) }
+                }
             }
             items(headers.indices.toList(), key = { idx -> "${fieldName}_$idx" }) { idx ->
                 val headerName = headers[idx].ifBlank { "列${idx + 1}" }
@@ -800,12 +825,16 @@ private fun ImportResultStep(
                     modifier = Modifier.weight(1f)
                 )
             }
-            if (analysis?.sourceApp == QianjiProfile.SOURCE && report.importedCount > 0) {
+            if (analysis != null && analysis.sourceApp in ledgerImportSources && report.importedCount > 0) {
+                val kept = analysis.candidates.filter { it.defaultAction == DuplicateAction.KEEP }
+                val expenses = kept.count { it.type == com.foldledger.app.core.model.TransactionType.EXPENSE }
+                Text("支出 $expenses 笔 · 收入 ${kept.size - expenses} 笔",
+                    color = RedesignTokens.InkPrimary, fontSize = 13.sp)
                 if (report.transferCount + report.repaymentCount > 0) {
                     Text("转账 ${report.transferCount} 笔 · 还款 ${report.repaymentCount} 笔，均不计收支",
                         color = RedesignTokens.InkPrimary, fontSize = 13.sp)
                 }
-                Text("钱迹账户默认不计入净资产，可在资产账户校准余额后开启。",
+                Text("导入账户默认不计入净资产，可在资产账户校准余额后开启。",
                     color = RedesignTokens.InkMuted, fontSize = 12.sp)
             }
             if (analysis!=null) {

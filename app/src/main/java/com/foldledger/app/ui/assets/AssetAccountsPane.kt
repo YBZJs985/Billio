@@ -81,6 +81,7 @@ import com.foldledger.app.ui.components.BillioSectionLabel
 import com.foldledger.app.ui.components.BillioStickyFooter
 import com.foldledger.app.ui.components.FoldLedgerAmount
 import com.foldledger.app.ui.components.FoldLedgerBottomSheet
+import com.foldledger.app.core.data.assets.canDeleteIndividually
 import com.foldledger.app.ui.components.FoldLedgerCard
 import com.foldledger.app.ui.components.FoldLedgerDangerDialog
 import com.foldledger.app.ui.components.FoldLedgerDisclosure
@@ -128,6 +129,62 @@ internal fun assetKindTint(kind: AssetAccountKind): FoldLedgerTint = when (kind)
     AssetAccountKind.OTHER -> FoldLedgerTint.SLATE
 }
 
+// Own the confirmation outside lazy rows so a list refresh cannot retarget an action.
+@Composable
+internal fun rememberTransferRemoval(
+    portfolio: AssetPortfolioSnapshot,
+    repository: AssetAccountRepository,
+    onNotice: (String) -> Unit
+): (com.foldledger.app.core.database.entity.AssetTransferEntity) -> Unit {
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var removeTransfer by remember { mutableStateOf<com.foldledger.app.core.database.entity.AssetTransferEntity?>(null) }
+    FoldLedgerRetainedOverlay(removeTransfer) { transfer, open ->
+        val from = portfolio.accounts.find { it.account.id == transfer.fromAssetId }?.account?.name ?: "转出账户"
+        val to = portfolio.accounts.find { it.account.id == transfer.toAssetId }?.account?.name ?: "转入账户"
+        val fee = if (transfer.feeMinor > 0) "及手续费 " + portfolio.show(transfer.feeMinor) else ""
+        val recurring = if (transfer.isRecurringTransfer) "后续定时转入不变。" else ""
+        val at = Instant.ofEpochMilli(transfer.occurredAtEpochMs).atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("yyyy/M/d HH:mm"))
+        FoldLedgerDangerDialog(
+            title = "删除这笔转账？",
+            message = "$at  ·  ${portfolio.show(transfer.amountMinor)}",
+            bodyContent = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TransferMarks(transfer, portfolio, 32.dp)
+                    TransferRoute(from, to)
+                }
+                Text("转出账户将加回 ${portfolio.show(transfer.amountMinor)}$fee，转入账户将扣回相应本金。$recurring" +
+                    "仅修改账本，删除后无法撤销。", color = Colors.InkSecondary, fontSize = 14.sp)
+            },
+            confirmText = "删除转账",
+            confirmEnabled = !saving,
+            onConfirm = {
+                if (open && !saving) {
+                    saving = true
+                    scope.launch {
+                        try {
+                            repository.deleteTransfer(transfer)
+                            onNotice("已删除转账")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            onNotice(e.message ?: "删除失败")
+                        } finally {
+                            saving = false
+                            removeTransfer = null
+                        }
+                    }
+                }
+            },
+            onDismiss = { if (!saving) removeTransfer = null },
+            open = open
+        )
+    }
+
+    return { if (!saving && it.canDeleteIndividually) removeTransfer = it }
+}
+
 @Composable
 internal fun AssetAccountsPane(
     portfolio: AssetPortfolioSnapshot,
@@ -142,6 +199,8 @@ internal fun AssetAccountsPane(
     var editorOpen by rememberSaveable { mutableStateOf(false) }
     var repayId by rememberSaveable { mutableStateOf<Long?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var manageTransfers by rememberSaveable { mutableStateOf(false) }
+    val requestRemoval = rememberTransferRemoval(portfolio, repository, onNotice)
     var transferOpen by rememberSaveable { mutableStateOf(false) }
     var deleteAccountId by rememberSaveable { mutableStateOf<Long?>(null) }
     val accountById = remember(portfolio.accounts) { portfolio.accounts.associateBy { it.account.id } }
@@ -195,6 +254,8 @@ internal fun AssetAccountsPane(
         }
         FoldLedgerRetainedOverlay(Unit.takeIf { settings }) { _, open ->
             FoldLedgerBottomSheet("净资产设置", onDismiss = { settings = false }, open = open, size = OverlaySize.FORM) {
+                com.foldledger.app.ui.reimbursement.ClaimSwitches(short = true)
+                com.foldledger.app.ui.reimbursement.BatchHistory(portfolio::show)
                 FoldLedgerSelectionRow("将款项往来计入净资产",portfolio.prefs.includeClaims,{ enabled ->
                     scope.launch { repository.preferences { it.copy(includeClaims = enabled) } }
                 })
@@ -203,8 +264,10 @@ internal fun AssetAccountsPane(
                 })
                 Text("净资产 = 资金 + 专款 + 储值 − 信用待还" +
                     (if (portfolio.prefs.includeInstallments) " − 未出账分期" else "") +
+                    (if (portfolio.pendingClaims > 0) " + 应收报销" else "") +
                     (if (portfolio.prefs.includeClaims) " + 别人欠我 + 待收项目款 − 我欠别人" else ""),
                     color = Colors.WarmSecondaryInk, fontSize = 13.sp)
+                if (portfolio.pendingClaims > 0) Text("应收报销 ${portfolio.show(portfolio.pendingClaims)}", color=Colors.WarmInk)
                 if (portfolio.prefs.includeClaims) Text("应收 ${portfolio.show(portfolio.claims)}   应付 ${portfolio.show(portfolio.payables)}",color=Colors.WarmInk)
             }
         }
@@ -238,9 +301,11 @@ internal fun AssetAccountsPane(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("近期转账与还款", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Colors.InkPrimary)
-                    Text("${portfolio.recentTransfers.size} 笔", fontSize = 12.sp, color = Colors.InkMuted)
+                    if (portfolio.recentTransfers.any { it.canDeleteIndividually }) {
+                        FoldLedgerTextAction(if (manageTransfers) "完成" else "管理", { manageTransfers = !manageTransfers })
+                    } else Text("${portfolio.recentTransfers.size} 笔", fontSize = 12.sp, color = Colors.InkMuted)
                 }
-                portfolio.recentTransfers.take(8).forEachIndexed { idx, xfer ->
+                portfolio.recentTransfers.take(if (manageTransfers) portfolio.recentTransfers.size else 8).forEachIndexed { idx, xfer ->
                     if (idx > 0) HorizontalDivider(color = Colors.SubtleDivider, thickness = Workspace.DividerThickness)
                     val fromName = accountById[xfer.fromAssetId]?.account?.name ?: "已删账户"
                     val toName = accountById[xfer.toAssetId]?.account?.name ?: "已删账户"
@@ -254,14 +319,9 @@ internal fun AssetAccountsPane(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = previewIcon(PreviewIconKey.TRANSFER),
-                            contentDescription = null,
-                            tint = Colors.TintGoldInk,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        TransferMarks(xfer, portfolio, 32.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text("$fromName → $toName", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Colors.InkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            TransferRoute(fromName, toName, 13.5.sp)
                             Text(
                                 text = listOfNotNull(dateStr, xfer.note.takeIf { it.isNotBlank() }).joinToString(" · "),
                                 fontSize = 11.5.sp,
@@ -271,6 +331,9 @@ internal fun AssetAccountsPane(
                             )
                         }
                         Text(portfolio.show(xfer.amountMinor), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Colors.InkPrimary)
+                        if (manageTransfers && xfer.canDeleteIndividually) {
+                            FoldLedgerTextAction("删除", { requestRemoval(xfer) }, danger = true, horizontalPadding = 4.dp)
+                        }
                     }
                 }
             }
@@ -280,6 +343,7 @@ internal fun AssetAccountsPane(
     FoldLedgerRetainedOverlay(detailAccount) { item, open ->
         AssetAccountDetailSheet(
             overview = item, repository = repository, portfolio = portfolio,
+            onRemoveTransfer = requestRemoval,
             onRepay = { detailAccountId = null; repayId = item.account.id; transferOpen = true },
             open = open,
             onDismiss = { detailAccountId = null },
@@ -387,6 +451,7 @@ private fun AssetAccountDetailSheet(
     overview: AssetAccountOverview,
     repository: AssetAccountRepository,
     portfolio: AssetPortfolioSnapshot,
+    onRemoveTransfer: (com.foldledger.app.core.database.entity.AssetTransferEntity) -> Unit,
     onRepay: () -> Unit,
     open: Boolean,
     onDismiss: () -> Unit,
@@ -465,7 +530,8 @@ private fun AssetAccountDetailSheet(
             if (overview.creditDebtMinor > 0) FoldLedgerSecondaryButton("还款", onRepay, Modifier.fillMaxWidth())
         }
         Text("累计支出 ${portfolio.show(overview.expenseMinor)}  ·  收入 ${portfolio.show(overview.incomeMinor)}", color=Colors.WarmSecondaryInk, fontSize=13.sp)
-        AccountHistory(repository,portfolio,acc.id)
+        com.foldledger.app.ui.reimbursement.BatchHistory(portfolio::show, acc.id)
+        AccountHistory(repository, portfolio, acc.id, onRemoveTransfer)
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             if (acc.pocket == null && !acc.isDefault) {
@@ -587,6 +653,7 @@ internal fun AssetAccountPickerSheet(
     accounts: List<AssetAccountOverview>,
     hidden: Boolean = false,
     selectedAssetId: Long?,
+    allowUnbound: Boolean = true,
     open: Boolean,
     onSelect: (Long?) -> Unit,
     onManageAssets: (() -> Unit)? = null,
@@ -600,7 +667,7 @@ internal fun AssetAccountPickerSheet(
     ) {
         FoldLedgerModalHeader(title = "选择账户", onClose = onDismiss)
         Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            BillioOptionRow(
+            if (allowUnbound) BillioOptionRow(
                 title = "不关联账户",
                 selected = selectedAssetId == null,
                 leading = {

@@ -107,6 +107,7 @@ class AppContainer(context: Context) {
     }
 
     val ledgerBooks: LedgerBookRepository by lazy { LedgerBookRepository(database) }
+    internal val claims by lazy { com.foldledger.app.core.reimbursement.ClaimRepository(database) }
     val assetAccounts: AssetAccountRepository by lazy { AssetAccountRepository(database) }
     val scheduledTransactions: ScheduledTransactionRepository by lazy { ScheduledTransactionRepository(database) }
     internal val scheduledScheduler: ScheduledTransactionScheduler by lazy {
@@ -124,6 +125,7 @@ class AppContainer(context: Context) {
     }
 
     val backupRestoreRepository: BackupRestoreRepository by lazy {
-        BackupRestoreRepository(database, preferencesRepository, subscriptionCustomImageStore, moneyFlowImageStore, billIcons)
+        BackupRestoreRepository(database, preferencesRepository, subscriptionCustomImageStore, moneyFlowImageStore, billIcons,
+            com.foldledger.app.core.reimbursement.ReceiptStore(appContext))
     }
 }

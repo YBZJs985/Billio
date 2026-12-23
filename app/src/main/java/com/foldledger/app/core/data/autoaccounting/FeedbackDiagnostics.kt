@@ -8,8 +8,8 @@ import java.text.Normalizer
 import java.util.Locale
 
 /**
- * The feedback channel never copies journal text or payment samples. It only emits
- * fixed vocabulary, trusted package identifiers and typed environment values.
+ * Summarize generated fields and decisions. Opt-in NOTICE_TEXT entries are amount-masked
+ * before journaling and shown in the user preview. Never include raw payment samples.
  */
 internal object FeedbackDiagnostics {
     private const val MASK = "***"
@@ -26,10 +26,15 @@ internal object FeedbackDiagnostics {
         "完整订单号" to listOf("订单号", "订单编号", "交易单号", "交易号", "支付单号", "交易编号", "商户单号", "orderid", "orderno", "tradeid")
     )
 
-    private val hints = listOf(
+    private val hints = PaymentRoute.entries.map { it.label } + listOf(
         "应用包名与订阅事件类型通过", "本地合成微信收银台与付款结果事件", "已关联合成收银台和付款结果页",
         "服务未连接", "窗口状态变化", "窗口内容变化", "支付通知", "银行卡通知", "支付成功", "付款成功", "交易成功",
         "支付失败", "未支付", "付款取消", "退款", "收款", "转账", "红包", "历史订单", "订单详情",
+        "币种后置", "标准金额", "已匹配银行卡支出动账", "没有支出关键词", "非支出或交易未完成",
+        "存在多个消费金额", "缺少有效金额", "银行通知正文长度不在有效范围", "忽略旧银行通知或重复更新",
+        "跳过汇总、常驻或隐私隐藏通知", "亲情卡标题不匹配", "亲情卡非扣款或交易未完成", "亲情卡多条通知不合并",
+        "亲情卡缺少已消费依据", "亲情卡本人扣款", "亲情卡需核对付款人", "亲情卡", "通知正文缺失或属于会话",
+        "标题不是支付服务通知", "缺少付款或转出成功语义", "支付页已识别", "不重复入队", "通知出现多个金额",
         "锁屏", "空树或缺项", "根节点", "缺少金额", "读到唯一金额", "缺少有效订单标识",
         "无匹配的新支出通知", "缺少明确的转账或红包成功状态", "缺少可核对的商户",
         "测试数据不会入账", "同一交易", "疑似重复", "重复事件", "已完成", "待确认"
@@ -49,6 +54,8 @@ internal object FeedbackDiagnostics {
     )
     private val knownRules = buildSet {
         addAll(listOf(
+            AlipayFamily.PAYER, AlipayFamily.REVIEW, AlipayFamily.SCREEN, IncomeNotice.SALE,
+            IncomeNotice.COLLECTION, IncomeNotice.BANK, IncomeNotice.SALARY, IncomeNotice.INTEREST, IncomeNotice.WALLET,
             "wechat-transfer-detail-v1", "wechat-transfer-pending-v1", "wechat-transfer-out-v1",
             "wechat-red-packet-out-v1", "screen-transfer-out-v1", "merchant-app-receipt",
             "bank-notice-thirdparty-v1", "bank-notice-direct-v1", "bank-notice-thirdparty-v1-sms", "bank-notice-direct-v1-sms"
@@ -77,7 +84,9 @@ internal object FeedbackDiagnostics {
             val key = piece.substringBefore('=').trim()
             val value = piece.substringAfter('=', "").trim()
             if (key !in factsAllowed || value.isEmpty()) return@mapNotNull null
-            val safe = factsUnsafe.replace(value, "").take(36)
+            if (key == "金额") return@mapNotNull "金额=$MASK"
+            val clean = if (key == "rule") value else NoticeDiagnostics.mask(value)
+            val safe = factsUnsafe.replace(clean, "").take(36)
                 .let { if (longDigitsInline.containsMatchIn(it)) longDigitsInline.replace(it, MASK) else it }
             if (safe.isBlank()) null else "$key=$safe"
         }.take(9)
@@ -164,14 +173,18 @@ internal object FeedbackDiagnostics {
             val first = track.last()
             val source = trustedPackage(last.trace.pkg) ?: if (last.trace.pkg == null) "未记录" else MASK
             val steps = track.asReversed().map { it.step.label }.distinct().take(8).joinToString(" → ")
-            val rule = track.firstNotNullOfOrNull { it.detail.takeIf { _ -> it.step == PaymentStep.RULE }?.let(::fixedRule) }
-            val dedup = track.firstNotNullOfOrNull { it.detail.takeIf { _ -> it.step == PaymentStep.DEDUP }?.let(::fixedDedup) }
-            val outcome = track.firstNotNullOfOrNull { fixedResult(it.detail) } ?: "最近阶段：${last.step.label}"
-            val snapshots = track.flatMap { safeDetail(it.step, it.detail).split(" · ") }.distinct().filter {
+            val summary = track.filterNot { it.step == PaymentStep.NOTICE_TEXT }
+            val rule = summary.firstNotNullOfOrNull { it.detail.takeIf { _ -> it.step == PaymentStep.RULE }?.let(::fixedRule) }
+            val dedup = summary.firstNotNullOfOrNull { it.detail.takeIf { _ -> it.step == PaymentStep.DEDUP }?.let(::fixedDedup) }
+            val outcome = summary.firstNotNullOfOrNull { fixedResult(it.detail) } ?: "最近阶段：${last.step.label}"
+            val excerpt = track.firstOrNull { it.step == PaymentStep.NOTICE_TEXT }?.detail?.takeIf {
+                state.noticeDetails && state.feedbackEnabled
+            }
+            val snapshots = summary.flatMap { safeDetail(it.step, it.detail).split(" · ") }.distinct().filter {
                 it != "原文=$MASK" && !it.startsWith("facts[")
             }
             val snapshot = (snapshots.take(9) + "原文=$MASK").joinToString(" · ")
-            val facts = track.asReversed().firstNotNullOfOrNull { entry ->
+            val facts = summary.asReversed().firstNotNullOfOrNull { entry ->
                 factsPattern.find(entry.detail)?.groupValues?.get(1)?.let(::factsPairs)?.takeIf { it.isNotEmpty() }
             }?.joinToString(" · ")
             val trigger = when {
@@ -183,6 +196,7 @@ internal object FeedbackDiagnostics {
             }
             val record = "${index + 1}. ${PaymentDiagnostics.formatTime(first.at)}｜$trigger\n" +
                 "来源包：$source\n阶段：$steps\n关键快照：$snapshot\n" +
+                (if (excerpt != null) "扣款通知（金额已隐藏）：$excerpt\n" else "") +
                 (if (facts != null) "识别摘要：$facts\n" else "") +
                 "命中规则：${rule ?: "未记录"}｜去重：${dedup ?: "未记录"}｜结果：$outcome\n"
             if (length + record.length > MAX_LENGTH) return@forEachIndexed

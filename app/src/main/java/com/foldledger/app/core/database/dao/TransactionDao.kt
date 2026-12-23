@@ -84,8 +84,41 @@ data class StatsBucketProjection(
         }, txCount, sampleCount)
 }
 
+private const val PERSONAL_BILLS = """
+    WITH personal_bills AS (
+        SELECT t.type, t.occurred_at_epoch_ms, t.primary_category_id, t.sub_category_id, t.is_deleted,
+            CASE WHEN c.actual IS NOT NULL THEN MAX(0,t.amount_minor-c.actual)
+                 WHEN c.id IS NOT NULL AND COALESCE(p.personal,0)=0 THEN 0 ELSE t.amount_minor END AS amount_minor,
+            c.id AS claim_id
+        FROM transactions t LEFT JOIN claims c ON c.transactionId=t.id LEFT JOIN claim_prefs p ON p.id=1
+    )
+"""
+
 @Dao
 interface TransactionDao {
+    // Group only manual, counted bills. Choose one actual row, never combine fields from different bills.
+    @Query("""
+        SELECT MAX(t.id) FROM transactions t
+        JOIN categories c ON c.id=t.primary_category_id AND c.is_archived=0 AND c.type=t.type
+        LEFT JOIN categories sub ON sub.id=t.sub_category_id
+        LEFT JOIN transaction_ledgers l ON l.transaction_id=t.id
+        JOIN ledger_books b ON b.id=COALESCE(l.ledger_id, :defaultBook) AND b.is_archived=0
+        LEFT JOIN transaction_assets a ON a.transaction_id=t.id
+        LEFT JOIN asset_accounts account ON a.asset_id=account.id
+        WHERE t.source='MANUAL' AND t.is_deleted=0 AND t.include_in_totals=1 AND t.amount_minor>0
+          AND t.currency_code='CNY' AND t.occurred_at_epoch_ms BETWEEN :start AND :now
+          AND (t.sub_category_id IS NULL OR (sub.is_archived=0 AND sub.parent_id=c.id))
+          AND (a.asset_id IS NULL OR account.is_archived=0)
+          AND (b.use_all_categories=1 OR EXISTS (
+              SELECT 1 FROM ledger_book_categories bc WHERE bc.ledger_id=b.id AND bc.category_id=c.id))
+          AND NOT EXISTS (SELECT 1 FROM refund_links f WHERE f.refund_id=t.id OR f.original_id=t.id)
+        GROUP BY b.id, a.asset_id, t.type, t.primary_category_id, t.sub_category_id, t.amount_minor, t.note, t.merchant
+        HAVING COUNT(DISTINCT date(t.occurred_at_epoch_ms/1000, 'unixepoch','localtime')) >= 3
+        ORDER BY COUNT(DISTINCT date(t.occurred_at_epoch_ms/1000, 'unixepoch','localtime')) DESC,
+                 MAX(t.occurred_at_epoch_ms) DESC, MAX(t.id) DESC LIMIT 1
+    """)
+    suspend fun frequentManualBill(start: Long, now: Long, defaultBook: Long): Long?
+
     @Query("SELECT DISTINCT date(occurred_at_epoch_ms / 1000.0, 'unixepoch', 'localtime') FROM transactions WHERE is_deleted = 0 AND occurred_at_epoch_ms BETWEEN -2208988800000 AND 253402214399999")
     fun observeBookingDates(): Flow<List<String>>
 
@@ -326,12 +359,12 @@ interface TransactionDao {
     suspend fun countReferencesToCategory(categoryId: Long): Int
 
     @Query(
-        """
+        PERSONAL_BILLS + """
         SELECT type,
                COALESCE(SUM(amount_minor), 0) AS total_minor,
                COUNT(*) AS tx_count
-        FROM transactions
-        WHERE is_deleted = 0
+        FROM personal_bills
+        WHERE is_deleted = 0 AND (claim_id IS NULL OR amount_minor > 0)
           AND occurred_at_epoch_ms >= :startEpochMs
           AND occurred_at_epoch_ms < :endEpochMs
         GROUP BY type
@@ -340,12 +373,12 @@ interface TransactionDao {
     fun observeTypeTotalsByDateRange(startEpochMs: Long, endEpochMs: Long): Flow<List<TypeTotalProjection>>
 
     @Query(
-        """
+        PERSONAL_BILLS + """
         SELECT primary_category_id,
                COALESCE(SUM(amount_minor), 0) AS total_minor,
                COUNT(*) AS tx_count
-        FROM transactions
-        WHERE is_deleted = 0
+        FROM personal_bills
+        WHERE is_deleted = 0 AND (claim_id IS NULL OR amount_minor > 0)
           AND type = :type
           AND occurred_at_epoch_ms >= :startEpochMs
           AND occurred_at_epoch_ms < :endEpochMs
@@ -360,12 +393,12 @@ interface TransactionDao {
     ): Flow<List<PrimaryCategoryTotalProjection>>
 
     @Query(
-        """
+        PERSONAL_BILLS + """
         SELECT sub_category_id,
                COALESCE(SUM(amount_minor), 0) AS total_minor,
                COUNT(*) AS tx_count
-        FROM transactions
-        WHERE is_deleted = 0
+        FROM personal_bills
+        WHERE is_deleted = 0 AND (claim_id IS NULL OR amount_minor > 0)
           AND type = :type
           AND primary_category_id = :primaryCategoryId
           AND occurred_at_epoch_ms >= :startEpochMs

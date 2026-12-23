@@ -23,12 +23,20 @@ internal data class EffectiveRefund(val credit: TransactionEntity, val original:
 
 internal class RefundProjection(
     val refunds: List<EffectiveRefund>,
-    val markedIncome: List<TransactionEntity>
+    val markedIncome: List<TransactionEntity>,
+    private val claims: Map<Long, com.foldledger.app.core.reimbursement.ClaimCost> = emptyMap()
 ) {
     private val byOriginal = refunds.groupBy { it.original.id }
     fun creditsFor(originalId: Long) = byOriginal[originalId].orEmpty()
-    fun netFor(original: TransactionEntity): Long = original.amountMinor - creditsFor(original.id)
-        .filter(EffectiveRefund::counted).sumOf(EffectiveRefund::applied)
+    fun netFor(original: TransactionEntity): Long {
+        val personal = claims[original.id]?.let { (it.amount - (it.actual ?: it.amount)).coerceAtLeast(0L) }
+            ?: original.amountMinor
+        return (personal - creditsFor(original.id).filter(EffectiveRefund::counted)
+            .sumOf(EffectiveRefund::applied)).coerceAtLeast(0L)
+    }
+
+    fun personal(start: Long, end: Long) = claims.values.filter { it.time in start until end }
+        .associate { it.id to (it.amount - (it.actual ?: it.amount)).coerceAtLeast(0L) }
 
     fun netExpenses(rows: List<TransactionEntity>) = rows.map { row ->
         val netAmount = netFor(row)
@@ -36,6 +44,7 @@ internal class RefundProjection(
     }
 
     fun overrides(start: Long, end: Long, includeExpenses: Boolean = true): Map<Long, Long> = buildMap {
+        if (includeExpenses) putAll(personal(start, end))
         if (includeExpenses) for ((id, events) in byOriginal) {
             val source = events.first().original
             if (source.occurredAtEpochMs in start until end) {
@@ -77,7 +86,7 @@ internal class RefundRepository(
 
     suspend fun hasActiveRefunds(id: Long) = db.withTransaction { read().creditsFor(id).isNotEmpty() }
 
-    fun observe(id: Long) = db.invalidationTracker.createFlow("transactions", "refund_links").map {
+    fun observe(id: Long) = db.invalidationTracker.createFlow("transactions", "refund_links", "claims", "claim_prefs").map {
         db.withTransaction {
             val row = tx.getById(id)?.takeUnless { it.isDeleted }
             val projection = read()
@@ -112,7 +121,10 @@ internal class RefundRepository(
             EffectiveRefund(credit, original, applied)
         }
         val marked = associations.keys.mapNotNull { related[it]?.takeIf(creditEligible) } + imported
-        return RefundProjection(effective, marked)
+        val dao = db.claimDao()
+        val includeAdvances = dao.prefs().firstOrNull()?.personal == true
+        val costs = dao.costs().filter { !includeAdvances || it.actual != null }.associateBy { it.id }
+        return RefundProjection(effective, marked, costs)
     }
 
     private suspend fun matchImported(imported: List<TransactionEntity>): List<Pair<TransactionEntity, TransactionEntity>> {

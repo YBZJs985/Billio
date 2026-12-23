@@ -137,10 +137,15 @@ internal fun InsightOverview(
             FeatureCard.MONEY_FLOW -> MoneyFlowFeature(runwayModel, modifier, open)
         }
     }
+    val showClaims = com.foldledger.app.ui.reimbursement.LocalClaims.current.data.prefs.enabled &&
+        com.foldledger.app.ui.reimbursement.LocalClaimRepo.current != null
+    val anchor = visible.find { it == FeatureCard.MONEY_FLOW } ?: visible.lastOrNull()
     fun tiles(visible: List<FeatureCard>): LazyListScope.() -> Unit = {
         if (visible.isEmpty()) item("empty") {
             com.foldledger.app.ui.components.FoldLedgerTextAction("选择要显示的洞察", controls.edit, Modifier.fillMaxWidth())
         }
+        if (showClaims && (anchor == null || anchor in visible) && anchor != FeatureCard.MONEY_FLOW)
+            item("reimbursement") { com.foldledger.app.ui.reimbursement.ClaimCard { onOpen("reimbursement") } }
         var index = 0
         while (index < visible.size) {
             val leading = index == 0
@@ -157,6 +162,11 @@ internal fun InsightOverview(
                     Box(section()) { FeaturePair({ tile(first, it) }, { tile(next, it) }) }
                 }
             } else item(first.key) { Box(section()) { tile(first, Modifier) } }
+            if (showClaims && first == FeatureCard.MONEY_FLOW) item("reimbursement") {
+                Box(Modifier.sectionRule(top = true, inset = Space.SectionInset)) {
+                    com.foldledger.app.ui.reimbursement.ClaimCard { onOpen("reimbursement") }
+                }
+            }
         }
     }
     InsightWorkspace(spec, clearance, "洞察", onBack = null, headerAction = {

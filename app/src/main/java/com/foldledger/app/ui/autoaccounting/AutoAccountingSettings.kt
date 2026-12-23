@@ -380,7 +380,7 @@ private fun PaymentSettingsTools(
         FoldLedgerDisclosure(noticeHelp) {
             Column(Modifier.padding(horizontal = 10.dp)) {
                 FoldLedgerBody(
-                    "开启后可识别微信、支付宝及银行卡（银行 App/动账短信）付款通知，自动合并同金额跨渠道重复通知，不保存通知原文。",
+                    "可识别微信、支付宝和银行卡付款，以及支付宝收款、银行卡入账和闲鱼卖出到账。闲鱼通知需勾选「购物、出行与生活服务」。转入和闲鱼款先核对再入账。",
                     secondary = true
                 )
                 PaymentSettingsLink(if (listenerConnected) "管理通知使用权" else "开启通知使用权", null, {

@@ -49,7 +49,7 @@ internal enum class PaymentStep(val label: String) {
     PAGE("支付页面"), NODES("读取节点"), SUCCESS("支付状态"), AMOUNT("支付金额"),
     RULE("识别规则"), DEDUP("去重"), QUEUE("待确认队列"), REQUEST("请求弹窗"),
     ATTACHED("窗口挂载"), VISIBLE("首帧提交"), LAYOUT("窗口布局"), ACTION("用户操作"),
-    NOTIFICATION("备用通知"), ERROR("异常")
+    NOTICE_TEXT("扣款通知详情"), NOTIFICATION("备用通知"), ERROR("异常")
 }
 
 internal data class DiagnosticTrace(val origin: DiagnosticOrigin, val attempt: Long? = null, val pkg: String? = null)
@@ -69,6 +69,7 @@ internal data class PaymentDiagnosticState(
     val lastEvent: Long = 0,
     val consent: Boolean = false, val session: Long = 0,
     val feedbackEnabled: Boolean = true,
+    val noticeDetails: Boolean = false,
     val entries: List<DiagnosticEntry> = emptyList()
 )
 
@@ -135,6 +136,7 @@ internal class PaymentDiagnostics(context: Context, sources: Flow<Set<PaymentSou
             lastConnection = prefs.getLong("connected_at", 0),
             lastEvent = lastEvent,
             consent = prefs.getBoolean("payment_private_consent_v2", false),
+            noticeDetails = prefs.getBoolean("masked_debit_details", false),
             feedbackEnabled = prefs.getBoolean("payment_feedback_enabled", true),
             entries = journal.toList()
         )
@@ -222,6 +224,24 @@ internal class PaymentDiagnostics(context: Context, sources: Flow<Set<PaymentSou
     fun setFeedbackEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("payment_feedback_enabled", enabled).apply()
         mutable.value = mutable.value.copy(feedbackEnabled = enabled)
+        if (!enabled) setNoticeDetails(false)
+    }
+
+    fun setNoticeDetails(enabled: Boolean) {
+        prefs.edit().putBoolean("masked_debit_details", enabled).apply()
+        if (!enabled) {
+            journal.removeAll { it.step == PaymentStep.NOTICE_TEXT }
+            discardExports()
+            persist()
+        }
+        mutable.value = mutable.value.copy(noticeDetails = enabled, entries = journal.toList())
+    }
+
+    fun noticeDetail(trace: DiagnosticTrace, notification: android.app.Notification, matched: Boolean) {
+        val pkg = trace.pkg ?: return
+        if (!mutable.value.noticeDetails || !isFeedbackRecordingFor(pkg)) return
+        val masked = NoticeDiagnostics.excerpt(notification, pkg, matched) ?: return
+        append(trace, PaymentStep.NOTICE_TEXT, masked)
     }
 
     fun isFeedbackRecordingFor(pkg: String?) =
@@ -342,7 +362,7 @@ internal class PaymentDiagnostics(context: Context, sources: Flow<Set<PaymentSou
 
     private fun append(trace: DiagnosticTrace, step: PaymentStep, detail: String) {
         if (journal.size == MAX_ENTRIES) journal.removeFirst()
-        journal.addLast(DiagnosticEntry(++sequence, System.currentTimeMillis(), trace, step, detail.take(1_200)))
+        journal.addLast(DiagnosticEntry(++sequence, System.currentTimeMillis(), trace, step, NoticeDiagnostics.maskFacts(detail).take(1_200)))
         mutable.value = mutable.value.copy(entries = journal.toList())
         schedulePersist()
     }
@@ -375,7 +395,7 @@ internal class PaymentDiagnostics(context: Context, sources: Flow<Set<PaymentSou
                 DiagnosticTrace(DiagnosticOrigin.valueOf(item.getString("origin")),
                     if (item.isNull("attempt")) null else item.getLong("attempt"),
                     FeedbackDiagnostics.trustedPackage(item.optString("pkg"))),
-                PaymentStep.valueOf(item.getString("step")), item.getString("detail"))
+                PaymentStep.valueOf(item.getString("step")), NoticeDiagnostics.maskFacts(item.getString("detail")))
         }
     }.getOrDefault(emptyList())
 

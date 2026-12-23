@@ -270,8 +270,8 @@ class AiLedgerTest {
                 val toolNames=payload.getJSONArray("tools").let { tools ->
                     (0 until tools.length()).map { tools.getJSONObject(it).getJSONObject("function").getString("name") }
                 }
-                assertEquals(12,toolNames.distinct().size)
-                assertTrue(toolNames.containsAll(listOf(NET_WORTH,INTEREST,INTERNAL,POCKET_PAY)))
+                assertEquals(15,toolNames.distinct().size)
+                assertTrue(toolNames.containsAll(listOf(NET_WORTH,INTEREST,INTERNAL,POCKET_PAY,CLAIM_QUERY,CLAIM_MARK,CLAIM_SETTLE)))
                 tool("query_summary_stats",queryArgs(day))
             } else {
                 assertTrue(payload.toString().contains("2800"))

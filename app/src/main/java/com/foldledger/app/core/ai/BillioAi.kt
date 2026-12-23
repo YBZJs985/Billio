@@ -80,7 +80,8 @@ internal class BillioAi(private val db: FoldLedgerDatabase, private val settings
             (it.cycle?.let { cycle -> " · "+cycle.label+(if(it.remind) " · 提前一天提醒" else "") } ?: "") }
         is Debt -> i.day.toString()+" "+i.name+" "+(if(i.settle) i.kind.settlementActionLabel else i.kind.creationActionLabel)+" "+money(i.cents)+
             (if(i.settle) "（先核销最早的未结款）" else "")
-        is AssetTool -> i.raw + if (i.tool == POCKET_PAY) " · 扣减荷包并记支出" else " · 内部转账，不计入支出"
+        is AssetTool -> i.plan?.label ?: if (i.tool == CLAIM_MARK) i.raw + " · 记为待报销"
+            else i.raw + if (i.tool == POCKET_PAY) " · 扣减荷包并记支出" else " · 内部转账，不计入支出"
         is Edit -> if (i.undo) "撤销上一笔普通账单" else "上一笔改为 "+(i.day?.toString() ?: i.category ?: money(requireNotNull(i.cents)))
         else -> error("No write")
     }
@@ -90,7 +91,7 @@ internal class BillioAi(private val db: FoldLedgerDatabase, private val settings
                 ?: throw Clarify("确认已过期，请重新发送。")
             pending=null
             val config=settings()
-            ensure(config==p.config && (if(p.trace.source=="device") device?.current()==p.trace.deviceId else config.key.isNotBlank() && device?.current()==null),"模型配置已更改，请重新发送。")
+            ensure(config==p.config && (if(p.trace.source=="local") device?.current()==null else if(p.trace.source=="device") device?.current()==p.trace.deviceId else config.key.isNotBlank() && device?.current()==null),"模型配置已更改，请重新发送。")
             ensure(store.lastChange()?.id==p.prior,"账单已变化，请重新发送。")
             execute(p.translation.raw,p.translation.intent,id,p.trace,p.translation,config).also { diagnostic.value=p.trace.summary() }
         }
@@ -116,8 +117,21 @@ internal class BillioAi(private val db: FoldLedgerDatabase, private val settings
                 trace.deviceId=localModel
                 val cloud = localModel==null && config.key.isNotBlank() && (manualCloud || config.auto)
                 val asset = tools.assetRequest(raw)
+                suspend fun proposeClaim(t: Translation): Turn {
+                    val intent = t.intent as AssetTool
+                    val validated = if (intent.tool == CLAIM_SETTLE) {
+                        val plan = try { tools.claimPlan(raw) } catch (e: Clarify) {
+                            return saveMiss(raw,e.reason,request,trace.source)
+                        }
+                        intent.copy(plan = plan)
+                    } else intent
+                    pending=Pending(t.copy(intent = validated),request,today,clock(),store.lastChange()?.id,config,trace)
+                    return Turn(proposal=Proposal(request,preview(validated)))
+                }
                 if (asset != null && !cloud && localModel == null) {
                     trace.tool = (asset as? AssetTool)?.tool.orEmpty()
+                    if (asset is AssetTool && asset.tool in setOf(CLAIM_SETTLE, CLAIM_MARK))
+                        return@withLock proposeClaim(Translation(asset,org.json.JSONObject(),raw))
                     return@withLock execute(raw, asset, request, trace)
                 }
                 if (asset == null && cloud && !manualCloud) {
@@ -145,6 +159,7 @@ internal class BillioAi(private val db: FoldLedgerDatabase, private val settings
                 if (asset != null || t.intent is AssetTool) {
                     if (asset !is AssetTool || t.intent !is AssetTool || t.intent.tool != asset.tool || t.intent.cents != asset.cents)
                         return@withLock saveMiss(raw,"请核对账户和金额，未执行账务操作。",request,trace.source)
+                    if (asset.tool in setOf(CLAIM_SETTLE, CLAIM_MARK)) return@withLock proposeClaim(t)
                     if (asset.tool != INTERNAL && asset.tool != POCKET_PAY) return@withLock execute(raw, asset, request, trace)
                 }
                 if(localModel==null && t.intent is Lookup)

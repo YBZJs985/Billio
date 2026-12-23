@@ -85,7 +85,7 @@ class DatabaseMigrationTest {
                 FoldLedgerDatabase.MIGRATION_15_16,
                 FoldLedgerDatabase.MIGRATION_16_17,
                 FoldLedgerDatabase.MIGRATION_17_18,
-                FoldLedgerDatabase.MIGRATION_18_19, FoldLedgerDatabase.MIGRATION_19_20
+                FoldLedgerDatabase.MIGRATION_18_19, FoldLedgerDatabase.MIGRATION_19_20, FoldLedgerDatabase.MIGRATION_20_21
             ).allowMainThreadQueries().build()
         try {
             assertEquals(original, snapshot(migrated.openHelper.writableDatabase))
@@ -190,7 +190,7 @@ class DatabaseMigrationTest {
                 FoldLedgerDatabase.MIGRATION_15_16,
                 FoldLedgerDatabase.MIGRATION_16_17,
                 FoldLedgerDatabase.MIGRATION_17_18,
-                FoldLedgerDatabase.MIGRATION_18_19, FoldLedgerDatabase.MIGRATION_19_20
+                FoldLedgerDatabase.MIGRATION_18_19, FoldLedgerDatabase.MIGRATION_19_20, FoldLedgerDatabase.MIGRATION_20_21
             )
             .allowMainThreadQueries()
             .build()
@@ -301,7 +301,7 @@ class DatabaseMigrationTest {
                 FoldLedgerDatabase.MIGRATION_15_16,
                 FoldLedgerDatabase.MIGRATION_16_17,
                 FoldLedgerDatabase.MIGRATION_17_18,
-                FoldLedgerDatabase.MIGRATION_18_19, FoldLedgerDatabase.MIGRATION_19_20
+                FoldLedgerDatabase.MIGRATION_18_19, FoldLedgerDatabase.MIGRATION_19_20, FoldLedgerDatabase.MIGRATION_20_21
             )
             .allowMainThreadQueries()
             .build()
@@ -396,7 +396,7 @@ class DatabaseMigrationTest {
                 FoldLedgerDatabase.MIGRATION_15_16,
                 FoldLedgerDatabase.MIGRATION_16_17,
                 FoldLedgerDatabase.MIGRATION_17_18,
-                FoldLedgerDatabase.MIGRATION_18_19, FoldLedgerDatabase.MIGRATION_19_20
+                FoldLedgerDatabase.MIGRATION_18_19, FoldLedgerDatabase.MIGRATION_19_20, FoldLedgerDatabase.MIGRATION_20_21
             )
             .allowMainThreadQueries()
             .build()
@@ -489,7 +489,7 @@ class DatabaseMigrationTest {
             .allowMainThreadQueries()
             .build()
         try {
-            assertEquals(20, migrated.openHelper.readableDatabase.version)
+            assertEquals(21, migrated.openHelper.readableDatabase.version)
             assertEquals(beforeSnapshot, snapshot(migrated.openHelper.writableDatabase))
             val tx = migrated.transactionDao().getById(47L)!!
             assertEquals(6890L, tx.amountMinor)
@@ -559,7 +559,7 @@ class DatabaseMigrationTest {
             .allowMainThreadQueries()
             .build()
         try {
-            assertEquals(20, migrated.openHelper.readableDatabase.version)
+            assertEquals(21, migrated.openHelper.readableDatabase.version)
             assertEquals(beforeSnapshot, snapshot(migrated.openHelper.writableDatabase))
             val tx = migrated.transactionDao().getById(54L)!!
             assertEquals(120000L, tx.amountMinor)
@@ -626,6 +626,8 @@ class DatabaseMigrationTest {
 
     @Test fun migrate19To20_preservesLedgerAndDefaults() = checkIconUpgrade(19)
 
+    @Test fun migrate20To21_preservesBillsAndAccountsAndSeedsClaims() = checkIconUpgrade(20)
+
     private fun checkIconUpgrade(version: Int) = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbFile = context.getDatabasePath("migration-v$version-to-v18.db")
@@ -669,7 +671,8 @@ class DatabaseMigrationTest {
             .addMigrations(*FoldLedgerDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
         try {
             assertEquals(original,snapshot(migrated.openHelper.writableDatabase))
-            assertEquals(20,migrated.openHelper.readableDatabase.version)
+            assertEquals(21,migrated.openHelper.readableDatabase.version)
+            assertEquals(listOf("餐饮","交通","设备","住宿","道具","场地","人员劳务","其它"), migrated.claimDao().categories().map { it.name })
             val assets = migrated.assetAccountDao()
             assertEquals("FUND", assets.getById(7)!!.accountGroup.name)
             assertEquals("CREDIT", assets.getById(8)!!.accountGroup.name)

@@ -9,7 +9,7 @@ internal const val NET_WORTH = "query_net_worth_and_accounts"
 internal const val INTEREST = "query_best_interest_free_card"
 internal const val INTERNAL = "record_transfer_or_repayment"
 
-internal data class AssetTool(val tool: String, val raw: String, val cents: Long? = null) : Intent
+internal data class AssetTool(val tool: String, val raw: String, val cents: Long? = null, val plan: ClaimPlan? = null) : Intent
 
 private fun namedPockets(accounts: List<AssetAccountEntity>, text: String): List<AssetAccountEntity> {
     val normalized = text.replace("小荷包", "荷包")

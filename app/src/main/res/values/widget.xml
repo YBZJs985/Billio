@@ -1,0 +1,14 @@
+<resources>
+    <string name="widget_expense">支出</string>
+    <string name="widget_income">收入</string>
+    <string name="widget_settings">设置小组件</string>
+    <string name="widget_today">今日支出</string>
+    <string name="widget_month">今日收入</string>
+    <string name="widget_count">今日笔数</string>
+    <string name="widget_private">••••</string>
+    <string name="widget_short">快捷记账</string>
+    <string name="widget_square">随手记</string>
+    <string name="widget_wide">收支速览</string>
+    <string name="widget_panel">账本看板</string>
+    <string name="widget_pending">待办</string>
+</resources>

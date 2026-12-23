@@ -51,7 +51,7 @@ internal class PriceTrackingRepository(private val db: FoldLedgerDatabase) {
     private val refunds = RefundRepository(db)
     val products = dao.observeProducts()
 
-    fun observeProduct(id: String) = db.invalidationTracker.createFlow("price_products", "price_observations", "transactions", "refund_links", "categories")
+    fun observeProduct(id: String) = db.invalidationTracker.createFlow("price_products", "price_observations", "transactions", "refund_links", "claims", "claim_prefs", "categories")
         .map { db.withTransaction { dao.product(id)?.let { prices(it, dao.forProduct(id), refunds.read()).let { group ->
             val bill = group.latest?.bill
             group.copy(icon = bill?.let { row -> db.categoryDao().getById(row.subCategoryId ?: row.primaryCategoryId)?.iconKey })

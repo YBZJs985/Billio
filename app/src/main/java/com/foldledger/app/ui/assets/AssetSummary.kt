@@ -288,22 +288,41 @@ internal fun AssetRow(row: AssetAccountOverview, data: AssetPortfolioSnapshot,to
 }
 
 @Composable
-internal fun AccountHistory(repo: AssetAccountRepository,data: AssetPortfolioSnapshot,id: Long) {
+internal fun AccountHistory(repo: AssetAccountRepository, data: AssetPortfolioSnapshot, id: Long,
+    onDelete: (AssetTransferEntity) -> Unit) {
+    var manage by rememberSaveable(id) { mutableStateOf(false) }
     var limit by rememberSaveable(id) { mutableIntStateOf(20) }
     val bills by remember(repo,id,limit) { repo.bills(id,limit) }.collectAsStateWithLifecycle(emptyList())
     val moves by remember(repo,id,limit) { repo.transfers(id,limit) }.collectAsStateWithLifecycle(emptyList())
     val names = data.accounts.associate { it.account.id to it.account.name }
+    data class HistoryRow(val at: Long, val label: String, val amount: Long, val move: AssetTransferEntity? = null)
     val entries = bills.map {
         val expense = it.type.name == "EXPENSE"
-        Triple(it.occurredAtEpochMs,it.note.ifBlank { if (expense) "支出" else "收入" }, if (expense) -it.amountMinor else it.amountMinor)
+        HistoryRow(it.occurredAtEpochMs,it.note.ifBlank { if (expense) "支出" else "收入" }, if (expense) -it.amountMinor else it.amountMinor)
     } + moves.map {
-        Triple(it.occurredAtEpochMs,"${names[it.fromAssetId]} → ${names[it.toAssetId]}",if (it.fromAssetId == id) -it.amountMinor-it.feeMinor else it.amountMinor)
+        HistoryRow(it.occurredAtEpochMs,"",if (it.fromAssetId == id) -it.amountMinor-it.feeMinor else it.amountMinor, it)
     }
-    entries.sortedByDescending { it.first }.take(limit).forEach { (at,label,amount) ->
-        Row(Modifier.fillMaxWidth().padding(vertical=6.dp), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate().toString(),color=Colors.WarmSecondaryInk,fontSize=12.sp)
-            Text(label,Modifier.weight(1f),color=Colors.WarmInk,fontSize=13.sp)
+    if (moves.any { it.canDeleteIndividually }) {
+        FoldLedgerTextAction(if (manage) "完成" else "管理转账", { manage = !manage })
+    }
+    entries.sortedByDescending { it.at }.take(limit).forEach { (at,label,amount,move) ->
+        Row(Modifier.fillMaxWidth().padding(vertical=6.dp), horizontalArrangement=Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val date = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+            if (move != null) {
+                TransferMarks(move, data, 30.dp)
+                Column(Modifier.weight(1f)) {
+                    TransferRoute(names[move.fromAssetId] ?: "已归档账户", names[move.toAssetId] ?: "已归档账户", 13.sp)
+                    Text(date, color = Colors.WarmSecondaryInk, fontSize = 12.sp)
+                }
+            } else {
+                Text(date, color = Colors.WarmSecondaryInk, fontSize = 12.sp)
+                Text(label, Modifier.weight(1f), color = Colors.WarmInk, fontSize = 13.sp)
+            }
             Text(data.show(amount),color=Colors.WarmInk,fontSize=13.sp)
+            if (manage && move != null && move.canDeleteIndividually) {
+                FoldLedgerTextAction("删除", { onDelete(move) }, danger = true, horizontalPadding = 4.dp)
+            }
         }
     }
     if (entries.size >= limit) FoldLedgerTextAction("更多流水",{ limit += 20 })
@@ -317,8 +336,13 @@ internal fun CreditExecutions() {
         Text("还款执行记录",color=Colors.WarmInk,fontWeight=FontWeight.Bold)
         val names = ui.data.accounts.associate { it.account.id to it.account.name }
         runs.forEach {
-            Text("${it.cycleKey} · ${it.note} · ${names[it.fromAssetId]} → ${names[it.toAssetId]}  ${ui.data.show(it.amountMinor)}",
-                color=Colors.WarmSecondaryInk,fontSize=13.sp)
+            Column {
+                Text("${it.cycleKey} · ${it.note}", color = Colors.WarmSecondaryInk, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TransferRoute(names[it.fromAssetId] ?: "已归档账户", names[it.toAssetId] ?: "已归档账户", 13.sp, Modifier.weight(1f))
+                    Text(ui.data.show(it.amountMinor), color = Colors.WarmInk, fontSize = 13.sp)
+                }
+            }
         }
     }
 }

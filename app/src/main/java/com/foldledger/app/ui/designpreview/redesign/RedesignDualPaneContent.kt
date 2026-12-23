@@ -44,7 +44,9 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import com.foldledger.app.ui.reimbursement.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -148,14 +150,20 @@ fun RedesignLedgerSheet(
     val chat = LocalFlight.current?.chat
     val linked = chat?.filter != null
     val flash = chat?.flash ?: LocalBillFlash.current
+    val assets = com.foldledger.app.ui.assets.LocalAssets.current
+    val portfolio = assets?.data
+    val removeTransfer = assets?.let { com.foldledger.app.ui.assets.rememberTransferRemoval(it.data, it.repo, it.notice) }
+    val moves = if (linked || portfolio == null) emptyList() else com.foldledger.app.ui.assets.LocalTransferRows.current
+    val zone = java.time.ZoneId.systemDefault()
+    val days = remember(dayGroups, moves, zone) { com.foldledger.app.ui.assets.timeline(dayGroups, moves, zone) }
     val target=chat?.flash?.first
-    val targetIndex=androidx.compose.runtime.remember(target,dayGroups,header!=null) {
+    val targetIndex=androidx.compose.runtime.remember(target,days,header!=null) {
         if(target==null) null else {
             var index=if(header==null) 0 else 1
-            dayGroups.firstNotNullOfOrNull { group ->
-                val row=group.items.indexOfFirst { it.id==target }
+            days.firstNotNullOfOrNull { group ->
+                val row=group.rows.indexOfFirst { it.bill?.id==target }
                 // Leave one row of space above the target for the sticky day header.
-                if(row>=0) index+row else { index+=1+group.items.size; null }
+                if(row>=0) index+row else { index+=1+group.rows.size; null }
             }
         }
     }
@@ -185,13 +193,14 @@ fun RedesignLedgerSheet(
         if (header != null) item(key = "month-summary", contentType = "hero") {
             Column(Modifier.fillMaxWidth()) { header() }
         }
-        if (dayGroups.isEmpty()) item("empty") {
+        if (days.isEmpty()) item("empty") {
             Box(Modifier.fillMaxWidth().padding(top = 16.dp).foldLedgerCard().padding(24.dp),
                 contentAlignment = Alignment.Center) {
                 Text("本月暂无账单", fontWeight = FontWeight.Medium, fontSize = 15.sp, color = RedesignTokens.InkSecondary)
             }
         }
-        dayGroups.forEachIndexed { index, group ->
+        days.forEachIndexed { index, day ->
+            val group = day.group
             val hdrKey = group.dateKey.ifEmpty { "${index}_${group.dateLabel}" }
             stickyHeader(key = "header_$hdrKey", contentType = "day") {
                 RedesignDayGroupPill(
@@ -200,7 +209,15 @@ fun RedesignLedgerSheet(
                     modifier = Modifier.background(RedesignTokens.CanvasBg).sectionRule(top = true, inset = 4.dp)
                 )
             }
-            itemsIndexed(group.items, key = { _, tx -> tx.id }, contentType = { _, _ -> "bill" }) { row, tx ->
+            itemsIndexed(day.rows, key = { _, item -> item.key },
+                contentType = { _, item -> if (item.bill == null) "transfer" else "bill" }) { row, item ->
+                val tx = item.bill
+                if (tx == null) {
+                    if (portfolio != null && item.transfer != null && removeTransfer != null) {
+                        com.foldledger.app.ui.assets.TransferTimelineRow(item.transfer, portfolio, removeTransfer)
+                    }
+                    return@itemsIndexed
+                }
                 RedesignTransactionRow(
                     item = tx,
                     isSelected = linked || tx.id == selectedTxId,
@@ -213,7 +230,7 @@ fun RedesignLedgerSheet(
                         .then(if (flash?.first == tx.id && !reduce) Modifier.billHighlight(flash.second) else Modifier)
                         .drawWithContent {
                             drawContent()
-                            if (row != group.items.lastIndex) {
+                            if (row != day.rows.lastIndex) {
                                 val x = (FoldLedgerWorkspaceTokens.RowInset + FoldLedgerWorkspaceTokens.RowIcon + 9.dp).toPx()
                                 val y = size.height - .5f
                                 drawLine(RedesignTokens.InputBorderSubtle, Offset(x, y),
@@ -437,6 +454,7 @@ fun RedesignRightDetailPane(
                 com.foldledger.app.ui.ledger.BillSummary(selectedTx, formattedDate)
                 val expense = selectedTx.type == TransactionType.EXPENSE
                 val purchase = expense && selectedTx.amountMinor > 0L
+                if (purchase) ClaimBillSection(selectedTx.id)
                 val schedAction = com.foldledger.app.ui.ledger.LocalBillScheduleAction.current
                 com.foldledger.app.ui.ledger.BillActions(
                     refunds = com.foldledger.app.ui.ledger.LocalBillRefundAction.current
@@ -537,6 +555,17 @@ fun RedesignEntryWorkbench(
             else -> 43.dp
         }
         val editingId = draft.editingTransactionId
+        val assets = com.foldledger.app.ui.assets.LocalAssets.current
+        val showTransfer = editingId == null && assets != null && com.foldledger.app.ui.assets.LocalQuickTransfer.current
+        val transferMode = showTransfer && draft.transfer
+        val switchTransfer: (() -> Unit)? = if (!showTransfer) null else ({
+            val funds = assets.data.accounts.map { it.account }.filter {
+                it.accountGroup == com.foldledger.app.core.database.entity.AccountGroup.FUND
+            }
+            val from = draft.transferFrom ?: funds.firstOrNull { it.id == draft.assetId }?.id ?: funds.firstOrNull()?.id
+            updateDraft(draft.copy(transfer = true, transferFrom = from,
+                transferTo = draft.transferTo ?: funds.firstOrNull { it.id != from }?.id))
+        })
         val hasRefundAction = editingId != null && draft.type == TransactionType.EXPENSE && manageRefunds != null
         val refundAction: @Composable () -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -579,7 +608,7 @@ fun RedesignEntryWorkbench(
                 }
                 updateDraft(
                     draft.copy(
-                        type = newType,
+                        type = newType, transfer = false,
                         selectedPrimaryId = nextList.first().id,
                         selectedSubCategory = null,
                         selectedSubCategoryId = null
@@ -605,6 +634,7 @@ fun RedesignEntryWorkbench(
                     RedesignTypeSegmentedPill(
                         selectedType = draft.type,
                         onSelectType = onSwitchType,
+                        transfer = transferMode, onTransfer = switchTransfer,
                         liquid = true,
                         modifier = Modifier.align(Alignment.Center)
                     )
@@ -630,6 +660,7 @@ fun RedesignEntryWorkbench(
                     RedesignTypeSegmentedPill(
                         selectedType = draft.type,
                         onSelectType = onSwitchType,
+                        transfer = transferMode, onTransfer = switchTransfer,
                         liquid = true,
                         modifier = Modifier.align(Alignment.Center)
                     )
@@ -639,6 +670,10 @@ fun RedesignEntryWorkbench(
                 }
             }
 
+            if (transferMode) {
+                com.foldledger.app.ui.assets.QuickTransferAccounts(assets, draft, ::updateDraft,
+                    Modifier.fillMaxWidth().weight(1f, fill = fillFullHeight), tightPane)
+            } else {
             // The scroll viewport is exactly two measured rows. Round each row down in px
             // so a fractional density never leaks a sliver of the third row.
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = fillFullHeight)
@@ -679,6 +714,7 @@ fun RedesignEntryWorkbench(
             if (selectedCategory.subCategories.isNotEmpty()) {
                 Box(Modifier.padding(horizontal = 14.dp, vertical = if (tightPane) 1.dp else 4.dp)) { subcategories() }
             }
+            }
 
             Column(
                 modifier = Modifier
@@ -700,12 +736,12 @@ fun RedesignEntryWorkbench(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        val contextChip = if (draft.selectedSubCategory != null) {
+                        val contextChip = if (transferMode) "转账" else if (draft.selectedSubCategory != null) {
                             "${selectedCategory.name} · ${draft.selectedSubCategory}"
                         } else {
                             selectedCategory.name
                         }
-                        com.foldledger.app.ui.ledger.DraftBadge(draft, selectedCategory, ::updateDraft, openIconPicker)
+                        if (!transferMode) com.foldledger.app.ui.ledger.DraftBadge(draft, selectedCategory, ::updateDraft, openIconPicker)
                         RedesignEntryNote(contextChip, draft.noteText,
                             onNoteClick = { onNoteFieldClick(draft) },
                             modifier = Modifier.weight(1f).padding(end = 6.dp))
@@ -783,6 +819,7 @@ fun RedesignEntryWorkbench(
                         }
                     }
 
+                    if (!transferMode) {
                     val noteContext = androidx.compose.ui.platform.LocalContext.current
                     val historicalNoteStats = LocalHistoricalNoteStats.current
                     val topCategoryRec = remember(draft.noteText, categories, historicalNoteStats, noteContext) {
@@ -861,9 +898,12 @@ fun RedesignEntryWorkbench(
                     }
 
                     val metaPicker = LocalEntryMetaPicker.current
-                    if (metaPicker != null && (!shortWindow || isDualPaneEmbedded)) {
+                    val claimData = LocalClaims.current
+                    val canClaim = draft.type == TransactionType.EXPENSE && !draft.transfer &&
+                        draft.editingTransactionId == null && claimData.data.prefs.enabled && LocalClaimRepo.current != null
+                    if (metaPicker != null && (!shortWindow || isDualPaneEmbedded || canClaim)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -883,9 +923,16 @@ fun RedesignEntryWorkbench(
                                 onClick = metaPicker.onPickAsset,
                                 tag = "entry_asset_pill"
                             )
+                            if (canClaim) Pill(if (draft.claim) "报销 · 已开" else "报销", draft.claim) {
+                                updateDraft(draft.copy(claim = !draft.claim, claimProject = draft.claimProject ?: claimData.pinned?.id))
+                            }
+                        }
+                        androidx.compose.animation.AnimatedVisibility(visible = canClaim && draft.claim) {
+                            Column { EntryClaim(draft, selectedCategory.name, ::updateDraft) }
                         }
                     }
 
+                    }
                     val entryTimeHint = remember(draft.occurredAtEpochMs) {
                         draft.occurredAtEpochMs?.let { epoch ->
                             val zdt = java.time.Instant.ofEpochMilli(epoch)
