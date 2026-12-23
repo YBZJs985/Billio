@@ -133,12 +133,12 @@ internal fun InsightOverview(
             FeatureCard.PRICE -> Unit
             FeatureCard.REFUNDS -> receipts(modifier)
             FeatureCard.ANNUAL -> YearFeature(summary, today, open)
+            FeatureCard.SAVINGS -> com.foldledger.app.ui.assets.SavingsCard()
             FeatureCard.ASSETS -> com.foldledger.app.ui.assets.AssetSummary(today, false, open)
             FeatureCard.MONEY_FLOW -> MoneyFlowFeature(runwayModel, modifier, open)
         }
     }
-    val showClaims = com.foldledger.app.ui.reimbursement.LocalClaims.current.data.prefs.enabled &&
-        com.foldledger.app.ui.reimbursement.LocalClaimRepo.current != null
+    val showClaims = com.foldledger.app.ui.reimbursement.LocalClaimRepo.current != null
     val anchor = visible.find { it == FeatureCard.MONEY_FLOW } ?: visible.lastOrNull()
     fun tiles(visible: List<FeatureCard>): LazyListScope.() -> Unit = {
         if (visible.isEmpty()) item("empty") {

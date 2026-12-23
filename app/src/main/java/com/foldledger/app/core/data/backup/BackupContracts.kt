@@ -192,6 +192,7 @@ internal data class LedgersAssetsSchedulesBackup(
     val transactionAssets: List<TransactionAssetEntity> = emptyList(),
     val reimbursement: com.foldledger.app.core.reimbursement.ClaimBackup = com.foldledger.app.core.reimbursement.ClaimBackup(),
     val assetTransfers: List<AssetTransferEntity> = emptyList(),
+    val savingEntries: List<com.foldledger.app.core.database.entity.SavingEntry> = emptyList(),
     val scheduledRules: List<ScheduledTransactionEntity> = emptyList(),
     val scheduledRuns: List<ScheduledRunEntity> = emptyList()
 ) {
@@ -242,7 +243,7 @@ data class BackupEnvelope(
     companion object {
         const val FORMAT_MAGIC = "FOLDLEDGER_BACKUP"
         const val CURRENT_FORMAT_VERSION = 1
-        const val CURRENT_DB_SCHEMA_VERSION = 21
+        const val CURRENT_DB_SCHEMA_VERSION = 23
     }
 }
 

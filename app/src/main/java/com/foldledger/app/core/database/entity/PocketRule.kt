@@ -4,7 +4,7 @@ import androidx.room.TypeConverter
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-@Serializable enum class PayoutCycle(val label: String) { MONTHLY("按月付"), YEARLY("按年付"), FLEXIBLE("灵活攒钱") }
+@Serializable enum class PayoutCycle(val label: String) { MONTHLY("按月攒"), YEARLY("按年攒"), FLEXIBLE("灵活攒钱") }
 
 // Amounts use the ledger's integer minor units. The cursors advance in the same transaction as postings.
 @Serializable
@@ -25,7 +25,14 @@ data class PocketRule(
     val anchor: Long = 0,
     val nextDeposit: Long? = null,
     val nextPayout: Long? = null,
-    val reminderKey: String? = null
+    val reminderKey: String? = null,
+    val standalone: Boolean = false,
+    val everyDays: Int = 1,
+    val matchReceipts: Boolean = true,
+    val depositNote: String = "",
+    val openingDepositDay: Long? = null,
+    // Keep a corrected or deleted automatic deposit from returning on a delayed notification.
+    val correctedDays: Set<Long> = emptySet()
 )
 
 class PocketCodec {

@@ -260,6 +260,7 @@ fun LedgerRealApp(
     val moneyFlowModel: MoneyFlowViewModel = viewModel(factory = moneyFlowFactory)
     var claimHome by rememberSaveable { mutableStateOf(false) }
     var fromInsights by rememberSaveable { mutableStateOf(false) }
+    val claimEntryEnabled by appContainer.preferencesRepository.claimEntryEnabled.collectAsStateWithLifecycle<Boolean?>(null)
     val claims by remember(appContainer) { appContainer.claims.observe() }.collectAsStateWithLifecycle(ClaimSnapshot())
     var featurePage by rememberSaveable { mutableStateOf<FeatureCard?>(null) }
     val featureHapticView = androidx.compose.ui.platform.LocalView.current
@@ -350,11 +351,13 @@ fun LedgerRealApp(
     val notificationManager = remember(activity) { activity.getSystemService(android.app.NotificationManager::class.java) }
     var appNotifications by remember { mutableStateOf(notificationManager.areNotificationsEnabled()) }
     var dailyChannel by remember { mutableStateOf(appContainer.dailyExpense.channelEnabled()) }
+    var scheduledNotifications by remember { mutableStateOf(appContainer.scheduledScheduler.canNotify()) }
     var notificationAsked by rememberSaveable { mutableStateOf(false) }
     val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         notificationAvailable = appContainer.subscriptionReminders.canNotify()
         appNotifications = notificationManager.areNotificationsEnabled()
         dailyChannel = appContainer.dailyExpense.channelEnabled()
+        scheduledNotifications = appContainer.scheduledScheduler.canNotify()
         appContainer.dailyExpense.reschedule()
         appContainer.subscriptionReminders.reschedule()
         appContainer.moneyFlowReminders.reschedule()
@@ -388,6 +391,7 @@ fun LedgerRealApp(
                 notificationAvailable = appContainer.subscriptionReminders.canNotify()
                 appNotifications = notificationManager.areNotificationsEnabled()
                 dailyChannel = appContainer.dailyExpense.channelEnabled()
+                scheduledNotifications = appContainer.scheduledScheduler.canNotify()
                 appContainer.scheduledScheduler.reschedule()
                 appContainer.moneyFlowReminders.reschedule()
             }
@@ -484,6 +488,7 @@ fun LedgerRealApp(
         )
     }
     var actionTargetTx by rememberSaveable(stateSaver = billSaver) { mutableStateOf<PreviewTransaction?>(null) }
+    var widgetBudget by rememberSaveable { mutableStateOf(false) }
     val entryRequest by widgetEntry.collectAsStateWithLifecycle()
     LaunchedEffect(entryRequest, uiState.books.isNotEmpty(), uiState.allCategories.isNotEmpty()) {
         val (action, bill) = entryRequest ?: return@LaunchedEffect
@@ -508,6 +513,7 @@ fun LedgerRealApp(
                 Quick.IMPORT.action -> dataViewModel.openImportWizard()
                 Quick.SEARCH.action -> { ledgerViewModel.selectTab(0); ledgerViewModel.openSearch() }
                 Quick.CALENDAR.action -> { ledgerViewModel.selectTab(0); ledgerViewModel.openCalendar() }
+                Quick.BUDGET.action -> widgetBudget = true
                 Quick.STATS.action -> ledgerViewModel.selectTab(1)
                 Quick.SUBS.action -> ledgerViewModel.selectTab(SUBSCRIPTIONS_TAB)
                 com.foldledger.app.widget.REMINDER -> {
@@ -635,7 +641,7 @@ fun LedgerRealApp(
                         AssetAccountsPane(uiState.assetPortfolio, appContainer.assetAccounts,
                             { ledgerNotice = it; noticeSequence++ }, Modifier.widthIn(max = 680.dp))
                     } }, details = {})
-                FeatureCard.PRICE, FeatureCard.BUDGET -> Unit
+                FeatureCard.PRICE, FeatureCard.BUDGET, FeatureCard.SAVINGS -> Unit
                 FeatureCard.ANNUAL -> com.foldledger.app.ui.insights.AnnualReportWorkspace(
                     appContainer.annualReport, spec, clearance, onBack = close, onBills = ledgerViewModel::openStatsDetails)
                 FeatureCard.REFUNDS -> RefundIndex(spec, clearance, appContainer, close, openRefunds)
@@ -972,6 +978,7 @@ fun LedgerRealApp(
         LocalBillLifecycleAction provides billLifecycle,
         LocalBillScheduleAction provides openBillSchedule,
         LocalHomeLedgerPicker provides homeLedgerPickerState,
+        LocalClaimEntry provides claimEntryEnabled,
         LocalClaims provides claims,
         LocalClaimRepo provides appContainer.claims,
         LocalEntryMetaPicker provides entryMetaPickerState,
@@ -1265,12 +1272,13 @@ fun LedgerRealApp(
 
                         else -> CompositionLocalProvider(
                             LocalQuickTransfer provides ledgerViewModel.transferAvailable,
+                            com.foldledger.app.ui.assets.LocalSavingRows provides com.foldledger.app.ui.assets.monthSavings(appContainer.database, uiState.selectedMonth, uiState.activeLedgerId),
                             LocalTransferRows provides monthTransfers(appContainer.database, uiState.selectedMonth, uiState.activeLedgerId),
                             LocalBillFlash provides changed,
                             LocalMonthSpend provides ledgerViewModel::pickerExpenses,
                             LocalMonthSummary provides ledgerViewModel::pickerMonthSummaries,
                             LocalAssets provides AssetUi(uiState.assetPortfolio, appContainer.assetAccounts,
-                                { ledgerNotice = it; noticeSequence++ }, { enableNotifications(com.foldledger.app.core.data.scheduled.ScheduledTransactionScheduler.CHANNEL) }),
+                                { ledgerNotice = it; noticeSequence++ }, { enableNotifications(com.foldledger.app.core.data.scheduled.ScheduledTransactionScheduler.CHANNEL) }, scheduledNotifications),
                             LocalHomeHero provides if (!layout.allowNetWorthHero) null else HomeHero(netWorthHero, toggle = {
                                 coroutineScope.launch {
                                     try {
@@ -1562,7 +1570,7 @@ fun LedgerRealApp(
                 if (baseSpec.isDualPane && screenKey == "main") {
                     CompositionLocalProvider(
                         LocalAssets provides AssetUi(uiState.assetPortfolio, appContainer.assetAccounts,
-                            { ledgerNotice = it; noticeSequence++ }, { enableNotifications(com.foldledger.app.core.data.scheduled.ScheduledTransactionScheduler.CHANNEL) }),
+                            { ledgerNotice = it; noticeSequence++ }, { enableNotifications(com.foldledger.app.core.data.scheduled.ScheduledTransactionScheduler.CHANNEL) }, scheduledNotifications),
                         LocalQuickTransfer provides ledgerViewModel.transferAvailable,
                         com.foldledger.app.ui.designpreview.redesign.LocalHistoricalNoteStats provides topNoteStats) {
                         WideLedgerOverlays(baseSpec, wideEntry, uiState.draft, uiState.expenseCategories,
@@ -1693,6 +1701,7 @@ fun LedgerRealApp(
 
 
 
+                if (widgetBudget) com.foldledger.app.ui.insights.BudgetDialog(insightCalendar.first) { widgetBudget = false }
                 val claimReview by ledgerViewModel.claimEdit.collectAsStateWithLifecycle()
                 claimReview?.let { draft ->
                     FoldLedgerConfirmDialog("修改已报销账单？", "修改金额将撤回该笔回款并退回已提交，改为收入将同时取消报销。",

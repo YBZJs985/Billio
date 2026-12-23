@@ -1015,6 +1015,7 @@ class LedgerViewModel(
                         }
                         assetAccountRepository?.bindTransaction(savedId, submittedDraft.assetId)
                         if (editingId == null && submittedDraft.claim && submittedDraft.type == TransactionType.EXPENSE && db != null) {
+                            require(preferencesStore.claimEntryEnabled.first()) { "请在洞察中开启报销" }
                             com.foldledger.app.core.reimbursement.ClaimRepository(db).mark(listOf(savedId), submittedDraft.claimProject,
                                 submittedDraft.claimCategory, submittedDraft.claimReceipt, submittedDraft.claimNote)
                         }

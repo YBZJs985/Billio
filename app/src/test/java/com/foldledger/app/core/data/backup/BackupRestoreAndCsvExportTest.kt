@@ -118,6 +118,23 @@ class BackupRestoreAndCsvExportTest {
         assertFalse(store.deleteUnused(targetDb, file))
     }
 
+    @Test fun standaloneSavingsAndNotesSurviveRepeatedRestore() = runTest {
+        val repo = com.foldledger.app.core.data.assets.AssetAccountRepository(sourceDb)
+        val id = repo.saveAccount(com.foldledger.app.core.database.entity.AssetAccountEntity(
+            name = "年车险", accountGroup = com.foldledger.app.core.database.entity.AccountGroup.SAVINGS_POCKET,
+            pocket = com.foldledger.app.core.database.entity.PocketRule(standalone = true, everyDays = 3)))
+        repo.pockets.move(id, 2000, "存款")
+        repo.pockets.move(id, -123, "取出")
+        repo.saveAccount(sourceDb.assetAccountDao().getById(id)!!.copy(includeInNetWorth = false),
+            com.foldledger.app.core.data.assets.JarBalanceEdit(1877, 750))
+        val bytes = sourceBackupRepo.createBackupBytes()
+        repeat(2) { targetBackupRepo.restoreFromBackup(bytes) }
+        assertEquals(sourceDb.assetAccountDao().entries(), targetDb.assetAccountDao().entries())
+        assertEquals(false, targetDb.assetAccountDao().getById(id)!!.includeInNetWorth)
+        assertEquals(750L, com.foldledger.app.core.data.assets.AssetAccountRepository(targetDb).snapshot()
+            .accounts.single { it.account.id == id }.currentBalanceMinor)
+    }
+
     @Test fun iconSnapshotsRulesAndExplicitResetsRoundTrip() = runTest {
         sourcePrefs.saveBudget(com.foldledger.app.core.data.MonthlyBudget(300000, 15))
         val ledger = LocalLedgerRepository(sourceDb)

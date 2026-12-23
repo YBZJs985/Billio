@@ -96,6 +96,181 @@ class PocketIntegrationTest {
         assertNotNull(auto.recognize(signal.copy(merchant = "普通咖啡店", dedupKey = "separate")).row)
     }
 
+    @Test fun standaloneScheduleAndReceiptMergeInBothOrdersWithoutTouchingBudget() = runTest {
+        val id = add("月车贷", PocketRule(standalone = true, autoDepositAmountMinor = 5000, autoDepositEnabled = true,
+            everyDays = 3, depositNote = "留给月供"))
+        assertTrue(repo.pocketReceipt("支付宝小荷包 月车贷 已成功转入50元", now()))
+        engine.run(day, false)
+        assertEquals(5000L, balance(id))
+        day = day.plusDays(6)
+        engine.run(day, false)
+        assertTrue(repo.pocketReceipt("蚂蚁小荷包 月车贷 自动扣款成功 50元", now()))
+        assertEquals(15000L, balance(id))
+        assertEquals(3, dao.entries().size)
+        assertTrue(dao.entries().all { it.note == "留给月供" })
+        engine.move(id, 500, "零钱")
+        engine.move(id, 500, "零钱")
+        engine.move(id, -1000, "取出")
+        assertTrue(runCatching { engine.move(id, -15001, "") }.isFailure)
+        assertEquals(15000L, balance(id))
+        assertEquals(1000000L, balance(bank))
+        assertTrue(db.transactionDao().getAllIncludingDeleted().isEmpty())
+        assertTrue(dao.getAllTransfersOnce().isEmpty())
+        assertEquals(0L, MonthlyBudget(300000).observe(db, day, zone).first().spent)
+    }
+
+    @Test fun ambiguousSavingsReceiptDoesNotSelectWrongJar() = runTest {
+        val rule = PocketRule(standalone = true, autoDepositAmountMinor = 1700)
+        val car = add("月车贷", rule)
+        val insurance = add("年车险", rule)
+        for (text in listOf("转入成功17元", "年车险 计划转入17元", "年车险 转入失败17元", "年车险 已转入17元 退款成功")) {
+            assertTrue(repo.pocketReceipt("小荷包 $text", now()))
+        }
+        assertTrue(dao.entries().isEmpty())
+        assertTrue(repo.pocketReceipt("支付宝小荷包 年车险 已存入17元", now()))
+        assertEquals(1700L, balance(insurance))
+        assertEquals(0L, balance(car))
+    }
+
+    @Test fun onlyReceiptEnabledJarsAndActualDepositsMatch() = runTest {
+        val rule = PocketRule(standalone = true, autoDepositAmountMinor = 1700)
+        val id = add("月车贷", rule)
+        add("年车险", rule.copy(matchReceipts = false, autoDepositEnabled = true))
+        for (text in listOf("付款成功", "消费成功", "未转入成功", "年车险 转入成功")) {
+            assertTrue(repo.pocketReceipt("支付宝小荷包 $text 17元", now()))
+        }
+        assertTrue(dao.entries().isEmpty())
+        assertTrue(repo.pocketReceipt("小荷包 转入成功 17元", now()))
+        assertEquals(1700L, balance(id))
+    }
+
+    @Test fun transferFromDifferentBankDoesNotCancelSchedule() = runTest {
+        val other = repo.createAccount("备用卡", AssetAccountKind.BANK_CARD, 10000)
+        val jar = add("月车贷", loan)
+        repo.recordTransfer(other, jar, 5000, occurredAtEpochMs = now(), today = day)
+        engine.run(day, false)
+        assertTrue(repo.pocketReceipt("月车贷 小荷包转入成功 50元", now()))
+        assertEquals(10000L, balance(jar))
+        assertEquals(995000L, balance(bank))
+        assertEquals(5000L, balance(other))
+    }
+
+    @Test fun openingSavingsPreserveFundsAndSkipIncludedDayOnly() = runTest {
+        val rule = loan.copy(autoPayoutEnabled = false, everyDays = 3, openingDepositDay = day.toEpochDay())
+        val id = repo.saveAccount(AssetAccountEntity(name = "月车贷", kind = "OTHER",
+            accountGroup = AccountGroup.SAVINGS_POCKET, initialBalanceMinor = 82643, pocket = rule))
+        engine.run(day, false)
+        assertTrue(repo.pocketReceipt("小荷包 月车贷 已转入50元", now()))
+        assertEquals(82643L, balance(id))
+        assertEquals(1000000L, balance(bank))
+        assertTrue(dao.getAllTransfersOnce().isEmpty())
+        assertTrue(db.transactionDao().getAllIncludingDeleted().isEmpty())
+        repo.saveAccount(dao.getById(id)!!.copy(initialBalanceMinor = 0, name = "车贷"))
+        day = day.plusDays(3)
+        engine.run(day, false)
+        assertEquals(87643L, balance(id))
+        assertEquals(995000L, balance(bank))
+        assertEquals(1, dao.getAllTransfersOnce().size)
+    }
+
+    @Test fun standaloneOpeningCanStartTodayAndDoesNotCreateFakeIncome() = runTest {
+        val rule = PocketRule(autoDepositEnabled = true, standalone = true, autoDepositAmountMinor = 1800)
+        val id = repo.saveAccount(AssetAccountEntity(name = "旅行", kind = "OTHER",
+            accountGroup = AccountGroup.SAVINGS_POCKET, initialBalanceMinor = 20000, pocket = rule))
+        engine.run(day, false)
+        assertEquals(21800L, balance(id))
+        assertEquals(1800L, dao.entries().single().amount)
+        assertTrue(db.transactionDao().getAllIncludingDeleted().isEmpty())
+    }
+
+    @Test fun independentJarReconcilesTotalAndRemovalKeepsOtherData() = runTest {
+        val input = AssetAccountEntity(name = "旅行", kind = "OTHER", includeInNetWorth = false,
+            accountGroup = AccountGroup.SAVINGS_POCKET, initialBalanceMinor = 80000, pocket = PocketRule(standalone = true))
+        val id = repo.saveAccount(input)
+        val second = repo.saveAccount(input.copy(name = "学习"))
+        engine.move(id, 5000, "零钱")
+        engine.move(second, 600, "书")
+        assertEquals(1000000L, repo.snapshot().netWorthMinor)
+        repo.saveAccount(dao.getById(id)!!.copy(includeInNetWorth = true), JarBalanceEdit(85000, 90000))
+        assertEquals(90000L, balance(id))
+        assertEquals(1090000L, repo.snapshot().netWorthMinor)
+        assertEquals(5000L, dao.entries().single { it.jarId == id }.amount)
+        assertTrue(runCatching { repo.saveAccount(dao.getById(id)!!, JarBalanceEdit(85000, 1000)) }.isFailure)
+        repo.saveAccount(dao.getById(id)!!, JarBalanceEdit(90000, 1000))
+        repo.saveAccount(dao.getById(id)!!.copy(name = "远行"))
+        assertEquals(1000L, balance(id))
+        engine.move(id, 2500, "新存")
+        assertEquals(3500L, balance(id))
+        engine.pay(id, null, 1000, 1, null, true)
+        repo.deleteAccount(id)
+        assertEquals(1000000L, repo.snapshot().netWorthMinor)
+        assertEquals(80600L, balance(second))
+        assertEquals(second, dao.entries().single().jarId)
+        assertEquals(1000L, db.transactionDao().getAllIncludingDeleted().single().amountMinor)
+    }
+
+    @Test fun reconcileTotalKeepsEarlierHistoryAndAdvancesPendingSchedule() = runTest {
+        val id = add("月车贷", PocketRule(standalone = true, autoDepositEnabled = true, autoDepositAmountMinor = 5000))
+        engine.run(day, false)
+        day = day.plusDays(2)
+        val account = dao.getById(id)!!
+        repo.saveAccount(account.copy(pocket = account.pocket!!.copy(openingDepositDay = day.toEpochDay())),
+            JarBalanceEdit(5000, 90000))
+        engine.run(day, false)
+        assertTrue(repo.pocketReceipt("月车贷 小荷包转入成功 50元", now()))
+        assertEquals(90000L, balance(id))
+        assertEquals(5000L, dao.entries().single().amount)
+        day = day.plusDays(1)
+        engine.run(day, false)
+        assertEquals(95000L, balance(id))
+        assertEquals(2, dao.entries().size)
+    }
+
+    @Test fun manualCorrectionAndDeleteSurviveReceiptsWithoutStoppingFutureDeposits() = runTest {
+        val id = add("月车贷", PocketRule(standalone = true, autoDepositEnabled = true, autoDepositAmountMinor = 5000))
+        engine.run(day, false)
+        val first = dao.entries().single()
+        engine.revise(first, 3500, "修正")
+        assertTrue(runCatching { engine.revise(first, null) }.isFailure)
+        assertTrue(repo.pocketReceipt("月车贷 小荷包转入成功 50元", now()))
+        assertEquals(3500L, balance(id))
+        assertEquals("修正", dao.entries().single().note)
+        engine.move(id, -1000, "取钱")
+        val rows = dao.entries()
+        assertTrue(runCatching { engine.revise(rows.first(), null) }.isFailure)
+        engine.revise(rows.last(), 2000)
+        assertEquals(1500L, balance(id))
+        engine.revise(dao.entries().last(), null)
+        engine.revise(dao.entries().first(), null)
+        assertTrue(repo.pocketReceipt("月车贷 小荷包转入成功 50元", now()))
+        assertEquals(0L, balance(id))
+        day = day.plusDays(1)
+        engine.run(day, false)
+        assertEquals(5000L, balance(id))
+    }
+
+    @Test fun linkedDepositCanBeCorrectedWithoutChangingPlanOrDestroyingBankHistory() = runTest {
+        val id = add("月车贷", loan)
+        engine.run(day, false)
+        val row = dao.getAllTransfersOnce().single()
+        repo.saveAccount(dao.getById(id)!!, JarBalanceEdit(5000, 5000))
+        assertEquals(995000L, balance(bank))
+        assertTrue(runCatching { repo.editTransferAmount(row, 1000001) }.isFailure)
+        assertEquals(995000L, balance(bank))
+        assertEquals(5000L, balance(id))
+        repo.editTransferAmount(row, 1200, "更正")
+        assertEquals(998800L, balance(bank))
+        assertEquals(1200L, balance(id))
+        assertTrue(runCatching { repo.deleteAccount(id) }.isFailure)
+        repo.deleteTransfer(dao.getAllTransfersOnce().single())
+        assertTrue(repo.pocketReceipt("月车贷 小荷包转入成功 50元", now()))
+        assertEquals(1000000L, balance(bank))
+        assertEquals(0L, balance(id))
+        day = day.plusDays(1)
+        engine.run(day, false)
+        assertEquals(5000L, balance(id))
+    }
+
     @Test fun brandPaths() {
         fun path(brand: String) = com.foldledger.app.ui.autoaccounting.deviceGuide(brand, "").startup
         assertTrue(path("Redmi").contains("授权管理"))

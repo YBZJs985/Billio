@@ -160,6 +160,7 @@ class BackupRestoreRepository internal constructor(
                     transactionAssets = assetAccountDao.getAllTransactionAssetsOnce(),
                     reimbursement = ClaimRepository(database).backup().let { receipts?.pack(it) ?: it },
                     assetTransfers = assetAccountDao.getAllTransfersOnce(),
+                    savingEntries = assetAccountDao.entries(),
                     scheduledRules = scheduledTransactionDao.getAllRulesOnce(),
                     scheduledRuns = scheduledTransactionDao.getAllRunsOnce()
                 ),
@@ -624,11 +625,20 @@ class BackupRestoreRepository internal constructor(
             return BackupInspectionResult.Invalid("消费评价存在无效值或缺失关联")
         }
         val restoredAccounts = domainV13Check.assetAccounts.associateBy { it.id }
+        val savings = domainV13Check.savingEntries
+        val autoSavings = savings.filter { it.automatic == true }
+        if (autoSavings.distinctBy { Triple(it.jarId, it.day, it.amount) }.size != autoSavings.size ||
+            savings.distinctBy { it.id }.size != savings.size || savings.any {
+                it.id <= 0 || restoredAccounts[it.jarId]?.pocket == null || it.amount == 0L ||
+                    it.amount !in -99999999999L..99999999999L || it.note.length > 200 ||
+                    (it.automatic != null && (it.automatic != true || it.amount < 0)) ||
+                    runCatching { java.time.LocalDate.parse(it.day) }.isFailure
+            }) return BackupInspectionResult.Invalid("存钱罐流水无效")
         if (domainV13Check.assetAccounts.any { a ->
                 val p = a.pocket
                 (p != null) != (a.accountGroup.name == "SAVINGS_POCKET") ||
-                    (p != null && (!a.includeInNetWorth || !p.valid(restoredAccounts[p.autoDepositSourceAccountId])))
-            }) return BackupInspectionResult.Invalid("专款荷包配置无效")
+                    (p != null && ((!p.standalone && !a.includeInNetWorth) || !p.valid(restoredAccounts[p.autoDepositSourceAccountId])))
+            }) return BackupInspectionResult.Invalid("存钱罐配置无效")
         if (domainV13Check.assetAccounts.any { a ->
                 a.installmentRemainingMinor < 0L || (a.autoRepayEnabled &&
                     (a.accountGroup.name != "CREDIT" || a.repaymentDay !in 1..31 || a.remindDaysBefore !in listOf(1, 3, 5) ||
@@ -699,6 +709,7 @@ class BackupRestoreRepository internal constructor(
             scheduledTransactionDao.deleteAllRuns()
             scheduledTransactionDao.deleteAllRules()
             ClaimRepository(database).clear()
+            assetAccountDao.clearEntries()
             assetAccountDao.deleteAllTransfers()
             assetAccountDao.deleteAllTransactionAssets()
             assetAccountDao.deleteAllAccounts()
@@ -849,8 +860,13 @@ class BackupRestoreRepository internal constructor(
             if (domainV13.ledgerBookCategories.isNotEmpty()) ledgerBookDao.insertBookCategories(domainV13.ledgerBookCategories)
             if (domainV13.transactionLedgers.isNotEmpty()) ledgerBookDao.bindTransactionLedgers(domainV13.transactionLedgers)
             assetAccountDao.savePreferences(domainV13.assetPreferences ?: com.foldledger.app.core.database.entity.AssetPreferences())
-            if (domainV13.assetAccounts.isNotEmpty()) assetAccountDao.insertAccounts(domainV13.assetAccounts)
+            if (domainV13.assetAccounts.isNotEmpty()) assetAccountDao.insertAccounts(
+                domainV13.assetAccounts.map { account ->
+                    if (valid.envelope.dbSchemaVersion < 23 && account.pocket?.standalone == true)
+                        account.copy(includeInNetWorth = false) else account
+                })
             if (domainV13.transactionAssets.isNotEmpty()) assetAccountDao.bindTransactionAssets(domainV13.transactionAssets)
+            if (domainV13.savingEntries.isNotEmpty()) assetAccountDao.restoreEntries(domainV13.savingEntries)
             if (domainV13.assetTransfers.isNotEmpty()) assetAccountDao.insertTransfers(domainV13.assetTransfers)
             ClaimRepository(database).restore(receipts?.unpack(domainV13.reimbursement) ?: domainV13.reimbursement)
             if (domainV13.scheduledRules.isNotEmpty()) scheduledTransactionDao.insertRules(domainV13.scheduledRules)

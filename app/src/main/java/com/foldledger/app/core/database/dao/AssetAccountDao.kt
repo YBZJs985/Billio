@@ -3,6 +3,7 @@ package com.foldledger.app.core.database.dao
 import com.foldledger.app.core.database.entity.AssetPreferences
 import com.foldledger.app.core.database.entity.TransactionEntity
 import androidx.room.ColumnInfo
+import com.foldledger.app.core.database.entity.SavingEntry
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -27,6 +28,21 @@ data class AssetTransferFlowProjection(
 
 @Dao
 interface AssetAccountDao {
+    @Insert suspend fun saveEntry(row: SavingEntry): Long
+    @Insert suspend fun restoreEntries(rows: List<SavingEntry>)
+    @Query("SELECT * FROM saving_entries ORDER BY id") suspend fun entries(): List<SavingEntry>
+    @Query("DELETE FROM saving_entries") suspend fun clearEntries()
+    @Query("SELECT * FROM saving_entries WHERE jarId=:id ORDER BY atMs DESC, id DESC LIMIT :limit")
+    fun jarHistory(id: Long, limit: Int): Flow<List<SavingEntry>>
+    @Query("SELECT * FROM saving_entries WHERE atMs >= :start AND atMs < :end ORDER BY atMs DESC, id DESC")
+    fun monthSavings(start: Long, end: Long): Flow<List<SavingEntry>>
+    @Query("DELETE FROM saving_entries WHERE jarId=:id") suspend fun deleteJarEntries(id: Long)
+    @Query("SELECT * FROM saving_entries WHERE id=:id") suspend fun saving(id: Long): SavingEntry?
+    @Update suspend fun updateSaving(row: SavingEntry): Int
+    @Query("DELETE FROM saving_entries WHERE id=:id") suspend fun deleteSaving(id: Long): Int
+    @Query("SELECT EXISTS(SELECT 1 FROM saving_entries WHERE jarId=:id AND automatic=1 AND day=:day AND amount=:amount) OR EXISTS(SELECT 1 FROM asset_transfers WHERE to_asset_id=:id AND isRecurringTransfer=1 AND cycleKey=:day AND amount_minor=:amount)")
+    suspend fun posted(id: Long, day: String, amount: Long): Boolean
+
 
     @Query("SELECT * FROM asset_accounts WHERE is_archived = 0 ORDER BY sort_order ASC, id ASC")
     fun observeActiveAccounts(): Flow<List<AssetAccountEntity>>
@@ -97,6 +113,7 @@ interface AssetAccountDao {
         SELECT asset_id, SUM(delta) AS delta_minor FROM (
             SELECT from_asset_id AS asset_id, -amount_minor-fee_minor AS delta FROM asset_transfers
             UNION ALL SELECT to_asset_id, amount_minor FROM asset_transfers
+            UNION ALL SELECT jarId, amount FROM saving_entries
         ) GROUP BY asset_id
     """)
     suspend fun deltas(): List<AssetTransferFlowProjection>
@@ -177,8 +194,7 @@ interface AssetAccountDao {
         ORDER BY occurred_at_epoch_ms DESC, id DESC""")
     fun monthTransfers(start: Long, end: Long): Flow<List<AssetTransferEntity>>
 
-    @Query("UPDATE asset_transfers SET amount_minor = :amount WHERE id = :id")
-    suspend fun updateTransferAmount(id: Long, amount: Long): Int
+    @Update suspend fun updateTransfer(row: AssetTransferEntity): Int
 
     @Query("DELETE FROM asset_transfers WHERE id = :transferId")
     suspend fun deleteTransfer(transferId: Long)

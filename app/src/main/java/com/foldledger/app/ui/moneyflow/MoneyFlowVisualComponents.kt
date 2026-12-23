@@ -58,14 +58,15 @@ import com.foldledger.app.core.database.entity.MoneyFlowItemKind
 import com.foldledger.app.core.designsystem.FoldLedgerColors as Colors
 import com.foldledger.app.core.designsystem.FoldLedgerWorkspaceTokens as Workspace
 import com.foldledger.app.core.model.MoneyFormatter
-import com.foldledger.app.ui.components.FoldLedgerCardLevel
 import com.foldledger.app.ui.components.FoldLedgerModalContainer
 import com.foldledger.app.ui.components.FoldLedgerModalHeader
 import com.foldledger.app.ui.components.FoldLedgerMotion
 import com.foldledger.app.ui.components.FoldLedgerTint
 import com.foldledger.app.ui.components.LocalReduceMotion
 import com.foldledger.app.ui.components.OverlaySize
-import com.foldledger.app.ui.components.foldLedgerCard
+import com.foldledger.app.ui.components.LedgerRecordAmount
+import com.foldledger.app.ui.components.LedgerRecordRow
+import com.foldledger.app.ui.components.LedgerRecordStatus
 import com.foldledger.app.ui.components.tintFromToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -143,13 +144,14 @@ internal fun Modifier.moneyFlowCardGlow(kind: MoneyFlowItemKind?): Modifier {
         null -> return this
     }
     return drawBehind {
-        val radius = 92.dp.toPx()
-        val center = Offset(size.width - 14.dp.toPx(), size.height - 10.dp.toPx())
+        val radius = minOf(size.width * .56f, 156.dp.toPx())
+        val center = Offset(size.width - radius * .16f, size.height - radius * .12f)
         drawCircle(
             brush = Brush.radialGradient(
                 colorStops = arrayOf(
                     0f to colors[0],
-                    0.56f to colors[1],
+                    0.46f to colors[1],
+                    .80f to colors[1].copy(alpha = colors[1].alpha * .20f),
                     1f to colors[2]
                 ),
                 center = center,
@@ -171,7 +173,8 @@ internal fun MoneyFlowProgressRing(
     paidColor: Color,
     waivedColor: Color = Colors.MoneyFlowWaivedInk,
     modifier: Modifier = Modifier,
-    size: Dp = 36.dp
+    size: Dp = 36.dp,
+    center: (@Composable () -> Unit)? = null
 ) {
     val reduceMotion = LocalReduceMotion.current
     val animPaid by animateFloatAsState(
@@ -230,7 +233,7 @@ internal fun MoneyFlowProgressRing(
                 )
             }
         }
-        Text(
+        if (center != null) center() else Text(
             text = "$pct%",
             style = TextStyle(
                 fontSize = 9.5.sp,
@@ -581,6 +584,7 @@ internal fun MoneyFlowAvatar(
     Box(
         modifier = modifier
             .size(size)
+            .border(1.dp, fg.copy(alpha = .25f), shape)
             .clip(shape)
             .background(bg),
         contentAlignment = Alignment.Center
@@ -618,7 +622,7 @@ internal fun MoneyFlowContactCard(
     today: LocalDate,
     imageStore: MoneyFlowImageStore?,
     onClick: () -> Unit,
-    onQuickSettle: () -> Unit,
+    onQuickSettle: (MoneyFlowItemKind) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val contact = summary.contact
@@ -630,220 +634,75 @@ internal fun MoneyFlowContactCard(
     val hasPartialProgress = totalPrincipal > 0L && settledSum > 0L && settledSum < totalPrincipal
     val paidFrac = if (totalPrincipal > 0L) (totalPaid.toDouble() / totalPrincipal).toFloat() else 0f
     val waivedFrac = if (totalPrincipal > 0L) (totalWaived.toDouble() / totalPrincipal).toFloat() else 0f
-    val primaryKind: MoneyFlowItemKind? = when {
-        !summary.hasAnyOpenBalance -> null
-        summary.borrowedInRemainingMinor > 0L && summary.lentOutRemainingMinor == 0L && summary.receivableRemainingMinor == 0L -> MoneyFlowItemKind.BORROWED_IN
-        summary.receivableRemainingMinor > 0L && summary.lentOutRemainingMinor == 0L && summary.borrowedInRemainingMinor == 0L -> MoneyFlowItemKind.RECEIVABLE
-        summary.lentOutRemainingMinor > 0L -> MoneyFlowItemKind.LENT_OUT
-        summary.receivableRemainingMinor > 0L -> MoneyFlowItemKind.RECEIVABLE
-        else -> MoneyFlowItemKind.BORROWED_IN
+    val balances = buildList {
+        if (summary.lentOutRemainingMinor > 0L) add(MoneyFlowItemKind.LENT_OUT to summary.lentOutRemainingMinor)
+        if (summary.receivableRemainingMinor > 0L) add(MoneyFlowItemKind.RECEIVABLE to summary.receivableRemainingMinor)
+        if (summary.borrowedInRemainingMinor > 0L) add(MoneyFlowItemKind.BORROWED_IN to summary.borrowedInRemainingMinor)
     }
-    val primaryRingColor = when (primaryKind) {
-        MoneyFlowItemKind.RECEIVABLE -> Colors.MoneyFlowReceivableInk
-        MoneyFlowItemKind.BORROWED_IN -> Colors.MoneyFlowBorrowedInk
-        MoneyFlowItemKind.LENT_OUT, null -> Colors.MoneyFlowLentInk
-    }
-    val dueLabel = summary.nearestOpenDueDay?.let { due ->
-        formatDueCountdown(due, due - today.toEpochDay())
-    }
-    val cardSource = remember(contact.id) { MutableInteractionSource() }
+    val dueLabel = summary.nearestOpenDueDay?.let { formatDueCountdown(it, it - today.toEpochDay()) }
+    val subtitle = buildList {
+        if (summary.openItemCount > 0) add("${summary.openItemCount} 笔未结")
+        else if (!summary.isAllSettled) add("暂无记录")
+        when {
+            isClient -> add(if (summary.projects.isNotEmpty()) "${summary.projects.size} 个项目" else "甲方")
+            summary.hasBidirectionalPersonalDebt -> add("双向往来")
+            contact.nickname.isNotBlank() -> add(contact.nickname)
+        }
+    }.joinToString(" · ")
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .foldLedgerCard(FoldLedgerCardLevel.Main)
-            .moneyFlowCardGlow(primaryKind)
-            .then(
-                if (selected) Modifier.border(
-                    BorderStroke(Workspace.SelectedBorderWidth, Colors.InkPrimary),
-                    Workspace.CardShape
-                ) else Modifier
-            )
-            .clickable(cardSource, indication = null, role = Role.Button, onClick = onClick)
-            .padding(Workspace.CardPadding)
-            .testTag("contact_card_${contact.id}"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp)
-        ) {
-            MoneyFlowAvatar(
-                name = contact.name,
-                kind = contact.kindType,
-                avatarToken = contact.avatarToken,
-                avatarImageId = contact.avatarImageId,
-                imageStore = imageStore,
-                size = 40.dp
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = contact.name,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Colors.InkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val subtitle = buildList {
-                    if (isClient) {
-                        add(if (summary.projects.isNotEmpty()) "${summary.projects.size} 个项目" else "甲方")
-                    } else if (summary.hasBidirectionalPersonalDebt) {
-                        add("双向往来")
-                    } else if (contact.nickname.isNotBlank()) {
-                        add(contact.nickname)
-                    }
-                    if (summary.openItemCount > 0) add("${summary.openItemCount} 笔未结")
-                    else if (summary.isAllSettled) add("已结清")
-                    else add("暂无记录")
-                }.joinToString(" · ")
-                Text(
-                    text = subtitle,
-                    fontSize = 12.sp,
-                    color = Colors.InkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+    LedgerRecordRow(
+        title = contact.name,
+        selected = selected,
+        clickLabel = "查看往来详情",
+        onClick = onClick,
+        modifier = modifier.testTag("contact_card_${contact.id}"),
+        leading = {
+            val avatar: @Composable () -> Unit = {
+                MoneyFlowAvatar(contact.name, contact.kindType, contact.avatarToken, contact.avatarImageId,
+                    imageStore, size = if (hasPartialProgress) 27.dp else 36.dp)
             }
-
-            // 仅部分还款/部分收款时在右上角展示精致圆环；一次性未还或已结清不显示进度
             if (hasPartialProgress) {
-                MoneyFlowProgressRing(
-                    paidFraction = paidFrac,
-                    waivedFraction = waivedFrac,
-                    paidColor = primaryRingColor,
-                    size = 36.dp
-                )
-            } else if (summary.overdueItemCount > 0) {
-                Text(
-                    text = "逾期 ${summary.overdueItemCount}",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Colors.MoneyFlowBorrowedInk
-                )
-            } else if (summary.isAllSettled) {
-                Text(
-                    text = "已结清",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Colors.InkMuted
-                )
-            } else if (dueLabel != null) {
-                Text(
-                    text = dueLabel,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (summary.dueSoonItemCount > 0) Colors.MoneyFlowBorrowedInk else Colors.InkSecondary
-                )
+                MoneyFlowProgressRing(paidFrac, waivedFrac, balances.firstOrNull()?.first?.balanceInk() ?: Colors.InkMuted,
+                    center = avatar)
+            } else avatar()
+        },
+        details = {
+            if (dueLabel != null && summary.hasAnyOpenBalance) {
+                Text(if (summary.overdueItemCount > 0) "逾期 ${summary.overdueItemCount} 笔" else dueLabel,
+                    fontSize = 13.sp, color = if (summary.overdueItemCount > 0 || summary.dueSoonItemCount > 0)
+                        Colors.MoneyFlowBorrowedInk else Colors.InkSecondary)
+            }
+            if (hasPartialProgress) {
+                val percent = ((paidFrac + waivedFrac) * 100f).toInt().coerceIn(1, 99)
+                Text("已结 $percent% · ${formatCompactMoney(settledSum)} / ${formatCompactMoney(totalPrincipal)}",
+                    fontSize = 12.sp, color = Colors.InkSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, color = Colors.InkMuted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        trailing = {
+            if (summary.isAllSettled) LedgerRecordStatus("已结清", Colors.InkSecondary)
+            balances.forEachIndexed { index, (kind, amount) ->
+                val label = when (kind) {
+                    MoneyFlowItemKind.LENT_OUT -> "对方欠我"
+                    MoneyFlowItemKind.BORROWED_IN -> "我欠对方"
+                    MoneyFlowItemKind.RECEIVABLE -> "待收项目款"
+                }
+                val tag = "quick_settle_${contact.id}" + if (index == 0) "" else "_${kind.name}"
+                LedgerRecordAmount(MoneyFormatter.formatDisplay(amount))
+                LedgerRecordStatus(label, kind.balanceInk(), Modifier.testTag(tag)
+                    .clickable(role = Role.Button, onClickLabel = kind.settlementActionLabel) { onQuickSettle(kind) }
+                    .heightIn(min = 34.dp))
             }
         }
-
-        // 无多余圆角容器的极简分方向金额列表
-        if (summary.hasAnyOpenBalance) {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (summary.lentOutRemainingMinor > 0L) {
-                    DirectionAmountLine(
-                        label = "对方欠我",
-                        amountMinor = summary.lentOutRemainingMinor,
-                        ink = Colors.MoneyFlowLentInk
-                    )
-                }
-                if (summary.receivableRemainingMinor > 0L) {
-                    DirectionAmountLine(
-                        label = "待收项目款",
-                        amountMinor = summary.receivableRemainingMinor,
-                        ink = Colors.MoneyFlowReceivableInk
-                    )
-                }
-                if (summary.borrowedInRemainingMinor > 0L) {
-                    DirectionAmountLine(
-                        label = "我欠对方",
-                        amountMinor = summary.borrowedInRemainingMinor,
-                        ink = Colors.MoneyFlowBorrowedInk
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                val footNote = when {
-                    hasPartialProgress && summary.overdueItemCount > 0 -> "逾期 ${summary.overdueItemCount} 笔"
-                    hasPartialProgress && dueLabel != null -> dueLabel
-                    hasPartialProgress -> "已还 ${formatCompactMoney(settledSum)} / ${formatCompactMoney(totalPrincipal)}"
-                    else -> ""
-                }
-                Text(
-                    text = footNote,
-                    fontSize = 11.5.sp,
-                    color = if (summary.overdueItemCount > 0) Colors.MoneyFlowBorrowedInk else Colors.InkMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                val quickLabel = when {
-                    summary.receivableRemainingMinor > 0L && summary.lentOutRemainingMinor == 0L && summary.borrowedInRemainingMinor == 0L -> "确认到账"
-                    summary.borrowedInRemainingMinor > 0L && summary.lentOutRemainingMinor == 0L && summary.receivableRemainingMinor == 0L -> "我还对方"
-                    summary.lentOutRemainingMinor > 0L && summary.borrowedInRemainingMinor == 0L && summary.receivableRemainingMinor == 0L -> "对方还我"
-                    else -> "记归还"
-                }
-                val quickSource = remember(contact.id) { MutableInteractionSource() }
-                Text(
-                    text = quickLabel,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = primaryRingColor,
-                    modifier = Modifier
-                        .clickable(quickSource, null, role = Role.Button, onClick = onQuickSettle)
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                        .testTag("quick_settle_${contact.id}")
-                )
-            }
-        }
-    }
+    )
 }
 
 @Composable
-private fun DirectionAmountLine(
-    label: String,
-    amountMinor: Long,
-    ink: Color
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(ink))
-            Text(
-                text = label,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = Colors.InkSecondary
-            )
-        }
-        Text(
-            text = MoneyFormatter.formatDisplay(amountMinor),
-            style = TextStyle(
-                fontSize = 16.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Colors.InkPrimary,
-                fontFeatureSettings = "tnum"
-            )
-        )
-    }
+private fun MoneyFlowItemKind.balanceInk(): Color = when (this) {
+    MoneyFlowItemKind.LENT_OUT -> Colors.MoneyFlowLentInk
+    MoneyFlowItemKind.RECEIVABLE -> Colors.MoneyFlowReceivableInk
+    MoneyFlowItemKind.BORROWED_IN -> Colors.MoneyFlowBorrowedInk
 }
 
 /**

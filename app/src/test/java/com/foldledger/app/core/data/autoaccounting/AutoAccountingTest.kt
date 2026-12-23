@@ -227,6 +227,28 @@ class AutoAccountingTest {
         }
     }
 
+    @Test fun expenseAndClaimCommitTogetherAndCannotRepeat() = runBlocking {
+        Room.inMemoryDatabaseBuilder(context, FoldLedgerDatabase::class.java).build().withDb { db ->
+            val repo = AutoAccountingRepository(db, LocalLedgerRepository(db)) { now }
+            val category = db.categoryDao().insert(category("餐饮"))
+            assertTrue(repo.submitSignal(signal("expense-claim")))
+            val id = db.pendingAutoRecordDao().getAllOnce().single().id
+            val draft = PaymentDraft("外拍午餐", category, null)
+            val claim = PaymentClaim(null, "外拍", 1L)
+            assertTrue(runCatching { repo.confirm(id, draft, claim = claim.copy(categoryId = -1L)) }.isFailure)
+            assertTrue(db.claimDao().projects().isEmpty())
+            assertTrue(db.transactionDao().getAllIncludingDeleted().isEmpty())
+            assertEquals(PendingAutoRecordStatus.PENDING, db.pendingAutoRecordDao().getById(id)?.status)
+            assertTrue(repo.confirm(id, draft, claim = claim))
+            assertFalse(repo.confirm(id, draft, claim = claim))
+            val row = db.claimDao().claims().single()
+            assertEquals(db.transactionDao().getAllIncludingDeleted().single().id, row.transactionId)
+            assertEquals(db.claimDao().projects().single().id, row.projectId)
+            assertEquals("外拍午餐", row.note)
+            assertEquals(1L, row.categoryId)
+        }
+    }
+
     private fun signal(key: String) = ParsedPaymentSignal(
         "synthetic-test", PaymentSource.WECHAT.packageName, TransactionType.EXPENSE,
         2600, "松岚咖啡", key, now

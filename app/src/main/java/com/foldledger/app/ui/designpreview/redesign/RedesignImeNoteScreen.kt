@@ -282,7 +282,7 @@ private fun ImeTopUtilityBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = if (draft.transfer) "转账" else if (draft.type == TransactionType.EXPENSE) "支出" else "收入",
+                text = if (draft.transfer) "转账" else if (draft.claim) "报销" else if (draft.type == TransactionType.EXPENSE) "支出" else "收入",
                 style = TextStyle(
                     fontFamily = fonts.sans,
                     fontWeight = FontWeight.Medium,

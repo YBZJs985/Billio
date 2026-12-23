@@ -818,6 +818,8 @@ fun RedesignTransactionRow(
         ?: item.primaryCategory.trim().ifEmpty { "未分类" }
     val note = item.note.trim().takeUnless { masked || it.isBlank() }
     val categoryTitle = if (item.isRefundCredit) "退款到账" else note ?: category
+    val claim = com.foldledger.app.ui.reimbursement.LocalClaims.current.byId[item.id]
+    val claimNote = claim?.record?.note?.trim()?.takeUnless { masked || it.isBlank() || it == categoryTitle }
     val showTime = reveal != null
     val detail = remember(item, masked, showTime) {
         listOfNotNull(
@@ -878,6 +880,10 @@ fun RedesignTransactionRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (claimNote != null) {
+                Text(claimNote, color = RedesignTokens.InkSecondary, fontSize = 13.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
             if (!item.includeInTotals) {
                 Text("不计收支", color = RedesignTokens.InkSecondary, fontFamily = fonts.sans,
                     fontWeight = FontWeight.Medium, fontSize = 11.sp)
@@ -934,10 +940,8 @@ fun RedesignTransactionRow(
                     maxLines = 3
                 )
                 // 某笔支出账单发生退款时，同一账单行同时展示原支出数字与绿色退款收入数字
-                val claim = com.foldledger.app.ui.reimbursement.LocalClaims.current.byId[item.id]
                 if (claim != null) {
-                    Text(com.foldledger.app.core.reimbursement.states.getValue(claim.record.status),
-                        color = RedesignTokens.InkSecondary, fontSize = 12.sp)
+                    com.foldledger.app.ui.reimbursement.ClaimStatus(claim.record.status)
                 } else if (refundedMinor > 0L) {
                     Text(
                         text = "+${MoneyFormatter.formatDisplay(refundedMinor, false)}",

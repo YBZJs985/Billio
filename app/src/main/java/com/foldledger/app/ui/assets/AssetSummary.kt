@@ -34,7 +34,7 @@ import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.launch
 
 internal class AssetUi(val data: AssetPortfolioSnapshot, val repo: AssetAccountRepository,
-    val notice: (String) -> Unit, val notifications: () -> Unit)
+    val notice: (String) -> Unit, val notifications: () -> Unit, val scheduledNotifications: Boolean = false)
 internal val LocalAssets = compositionLocalOf<AssetUi?> { null }
 internal fun AssetPortfolioSnapshot.show(value: Long) = if (prefs.hidden) "****" else MoneyFormatter.formatDisplay(value)
 
@@ -134,7 +134,7 @@ private fun HomeAssetTile(ui: AssetUi, today: LocalDate, best: String?, manage: 
             Text(if (best != null) "今日免息 · $best  ›" else "管理账户  ›",
                 Modifier.clip(CircleShape).background(Colors.WarmSelectedChip).clickable(onClick = manage)
                     .padding(horizontal = 9.dp, vertical = 1.dp),
-                color = Colors.TintGoldInk, fontSize = 11.sp, lineHeight = 14.sp,
+                color = if (best == null) Colors.InkPrimary else Colors.TintGoldInk, fontSize = 11.sp, lineHeight = 14.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -180,7 +180,7 @@ internal fun AssetSummary(today: LocalDate, compact: Boolean, manage: () -> Unit
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Privacy(data, ui.repo)
             Text("管理账户  ›", Modifier.clip(CircleShape).background(GlassPalette.panel).clickable(onClick = manage)
-                .padding(horizontal = 9.dp, vertical = 7.dp), color = Colors.TintGoldInk, fontSize = 13.sp, lineHeight = 18.sp)
+                .padding(horizontal = 9.dp, vertical = 7.dp), color = Colors.InkPrimary, fontSize = 13.sp, lineHeight = 18.sp)
         }
         Worth(data)
         Metrics(data,best ?: "—")

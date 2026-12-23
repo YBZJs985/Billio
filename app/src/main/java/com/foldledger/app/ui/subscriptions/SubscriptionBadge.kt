@@ -235,6 +235,8 @@ internal fun SubscriptionFilterChip(
     Row(
         modifier = modifier
             .heightIn(min = if (asTab) 48.dp else if (compact) 30.dp else 36.dp)
+            .then(if (asTab) Modifier.selectable(selected, source, indication = null, role = Role.Tab, onClick = onClick)
+                .padding(vertical = 7.dp) else Modifier)
             .previewPress(source)
             .then(if (liquidPreview) Modifier.neutralControl(CircleShape, selected)
                 else Modifier.selectionMark(asTab && selected).clip(CircleShape).background(bg))
@@ -247,11 +249,10 @@ internal fun SubscriptionFilterChip(
                 } else Modifier
             )
             .foldInteractionLayer(source)
-            .then(if (asTab) Modifier.selectable(selected, source, indication = null, role = Role.Tab, onClick = onClick)
-                else Modifier.clickable(source, indication = null, role = Role.Tab, onClick = onClick))
+            .then(if (asTab) Modifier else Modifier.clickable(source, indication = null, role = Role.Tab, onClick = onClick))
             .padding(
                 horizontal = if (compact) 8.dp else 12.dp,
-                vertical = if (compact) 4.dp else 7.dp
+                vertical = if (compact || asTab) 4.dp else 7.dp
             ),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically

@@ -64,6 +64,14 @@ internal class ClaimRepository(val db: FoldLedgerDatabase, private val clock: ()
         dao.seed(defaultClaimCategories)
         return dao.categories()
     }
+    // A payment overlay needs pickers only, never the user's transaction history.
+    fun entryOptions() = db.invalidationTracker.createFlow("claim_prefs", "claim_projects", "claim_categories")
+        .map {
+            db.withTransaction {
+                ClaimSnapshot(ClaimBackup(prefs(), dao.projects(), categories()))
+            }
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
     suspend fun backup() = db.withTransaction {
         ClaimBackup(prefs(), dao.projects(), categories(), dao.claims(), dao.batches())
     }

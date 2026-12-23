@@ -78,7 +78,7 @@ class WidgetModelTest {
     @Test fun presetsKeepPrivacyAndHaveUniqueDestinations() {
         assertEquals(Quick.entries.size, Quick.entries.map { it.action }.distinct().size)
         val choices = presets(Style(hidden = true, showPending = false))
-        assertEquals(8, choices.size)
+        assertEquals(9, choices.size)
         choices.forEach { (_, value) ->
             assertTrue(value.hidden)
             assertFalse(value.showPending)
@@ -89,6 +89,35 @@ class WidgetModelTest {
         assertNull(widgetDestination(Quick.QUEUE.action))
         assertNull(widgetDestination(Quick.DAILY.action))
         assertNull(widgetDestination("unknown"))
+    }
+
+    @Test fun informationOnlyAndLegacyStyles() {
+        val old = Style(hidden = false, reverse = true, account = 7, account2 = 8)
+        assertEquals(old, Style.decode(old.encode().substringBeforeLast('|')))
+        val info = presets(old).first { it.first == "支出预算" }.second
+        assertEquals(info, Style.decode(info.encode()))
+        assertFalse(info.showActions)
+        assertFalse(info.hidden)
+        assertEquals(Metric.BUDGET_LEFT, info.first)
+        assertEquals(Metric.BUDGET_DAILY, info.second)
+        assertTrue(Shape.entries.all { info.slots(it) > 0 })
+        assertEquals(2, info.slots(Shape.SQUARE))
+        assertEquals(Quick.BUDGET, widgetDestination(Quick.BUDGET.action))
+        assertFalse(info.first.needsAssets || info.second.periodBased)
+    }
+
+    @Test fun budgetUsesRealCycleBalancesAndHidesOverrun() {
+        val today = java.time.LocalDate.of(2026, 2, 27)
+        val budget = com.foldledger.app.core.data.MonthlyBudget(10000, 31)
+        val period = budget.period(today, 3000)
+        val money = com.foldledger.app.core.model.MoneyFormatter.formatDisplay(7000)
+        assertEquals("剩余预算" to money, budgetStat(Metric.BUDGET_LEFT, period, false))
+        assertEquals("每日可用" to money, budgetStat(Metric.BUDGET_DAILY, period, false))
+        val over = budget.period(today, 17000)
+        assertEquals("已超支" to money, budgetStat(Metric.BUDGET_LEFT, over, false))
+        assertEquals("剩余预算" to "••••", budgetStat(Metric.BUDGET_LEFT, over, true))
+        assertEquals("未设置", budgetStat(Metric.BUDGET_DAILY, budget.copy(amount = 0).period(today), false).second)
+        assertEquals("—", budgetStat(Metric.BUDGET_LEFT, null, false).second)
     }
 
     @Test fun actions() {

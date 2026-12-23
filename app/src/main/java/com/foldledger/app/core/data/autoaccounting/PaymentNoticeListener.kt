@@ -123,7 +123,7 @@ class PaymentNoticeListener : NotificationListenerService() {
                 issuer != null -> title in setOf("京东白条", "白条", "抖音月付", "美团月付", "还款成功", "京东金融", "京东", "抖音", "美团") || title.startsWith(issuer) || title.startsWith("京东白条")
                 bank -> true
                 source == PaymentSource.WECHAT -> title in setOf("微信支付", "微信支付凭证", "微信支付通知")
-                else -> title in setOf("小荷包", "蚂蚁小荷包", "支出提醒", "交易提醒", "付款成功", "支付成功", "支付宝", "支付宝支付", "花呗还款成功", "还款成功", "账单提醒")
+                else -> title in setOf("小荷包", "蚂蚁小荷包", "支付宝小荷包", "小荷包转入成功", "小荷包扣款成功", "支出提醒", "交易提醒", "付款成功", "支付成功", "支付宝", "支付宝支付", "花呗还款成功", "还款成功", "账单提醒")
             }
             val body = if (trusted) PaymentNoticeParser.visibleBody(n) else null
             if (body != null && (bank || source == PaymentSource.ALIPAY) && issuer == null) {

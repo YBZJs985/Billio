@@ -60,16 +60,27 @@ private fun CategoryChoice(repo: AssetAccountRepository, primary: Long?, child: 
 }
 
 @Composable
-internal fun PocketEditor(old: AssetAccountEntity?, funds: List<AssetAccountEntity>, repo: AssetAccountRepository,
-                         open: Boolean, dismiss: () -> Unit, back: () -> Unit, save: (AssetAccountEntity) -> Unit) {
-    val r = old?.pocket ?: PocketRule(payoutCycle = PayoutCycle.MONTHLY, payoutDayOfMonth = 31,
-        payoutCategoryId = -1L, autoDepositEnabled = true)
+internal fun PocketEditor(editing: AssetAccountOverview?, funds: List<AssetAccountEntity>, repo: AssetAccountRepository,
+                         open: Boolean, dismiss: () -> Unit, back: () -> Unit, save: (AssetAccountEntity, JarBalanceEdit?) -> Unit) {
+    val old = editing?.account
+    val expected by rememberSaveable(old?.id) { mutableStateOf(editing?.currentBalanceMinor) }
+    val r = old?.pocket ?: PocketRule(standalone = true, payoutDayOfMonth = 31, matchReceipts = false)
+    var independent by rememberSaveable { mutableStateOf(r.standalone) }
+    var match by rememberSaveable { mutableStateOf(r.matchReceipts && (r.autoDepositAmountMinor > 0 || r.autoDepositEnabled)) }
+    var memo by rememberSaveable { mutableStateOf(r.depositNote) }
+    var days by rememberSaveable { mutableStateOf(r.everyDays.toString()) }
+    var custom by rememberSaveable { mutableStateOf(r.everyDays > 1) }
     var name by rememberSaveable { mutableStateOf(old?.name.orEmpty()) }
     var cycle by rememberSaveable { mutableStateOf(r.payoutCycle) }
     var source by rememberSaveable { mutableStateOf(r.autoDepositSourceAccountId ?: funds.firstOrNull { it.kindType == AssetAccountKind.BANK_CARD }?.id ?: funds.firstOrNull()?.id) }
     var deposit by rememberSaveable { mutableStateOf(r.autoDepositAmountMinor.edit()) }
     var frequency by rememberSaveable { mutableStateOf(r.autoDepositFrequency) }
     var enabled by rememberSaveable { mutableStateOf(r.autoDepositEnabled) }
+    var opening by rememberSaveable(old?.id) { mutableStateOf(expected?.let(MoneyFormatter::formatEdit).orEmpty()) }
+    var countInWorth by rememberSaveable(old?.id) { mutableStateOf(old?.includeInNetWorth == true && r.standalone) }
+    var included by rememberSaveable { mutableStateOf(true) }
+    val balance = if (opening.isBlank() && old == null) 0L else MoneyFormatter.parseYuanToMinorOrNull(opening)?.takeIf { it in 0..99999999999L }
+    val hasOpening = balance != null && if (old == null) balance > 0L else balance != expected
     var goal by rememberSaveable { mutableStateOf(r.targetAmountMinor.edit()) }
     var auto by rememberSaveable { mutableStateOf(r.autoPayoutEnabled) }
     var day by rememberSaveable { mutableStateOf(r.payoutDayOfMonth.toString()) }
@@ -81,32 +92,61 @@ internal fun PocketEditor(old: AssetAccountEntity?, funds: List<AssetAccountEnti
     var words by rememberSaveable { mutableStateOf(old?.autoMatchKeywords.orEmpty()) }
     val annual = cycle == PayoutCycle.YEARLY
     val dated = cycle != PayoutCycle.FLEXIBLE
-    val valid = name.isNotBlank() && (deposit.isBlank() && !enabled || deposit.money() != null && funds.any { it.id == source }) &&
-        (goal.isBlank() || goal.money() != null) && (amount.isBlank() || amount.money() != null) &&
+    val valid = balance != null && name.isNotBlank() && (independent || funds.any { it.id == source }) &&
+        (!(enabled || match) || deposit.money() != null) &&
+        (!custom || !enabled || days.toIntOrNull() in 1..365) &&
+        (goal.isBlank() || goal.money() != null) && (!dated || amount.isBlank() || amount.money() != null) &&
         (!dated || day.toIntOrNull() in 1..31 && (!annual || month.toIntOrNull() in 1..12)) &&
-        (!auto || goal.money() != null || amount.money() != null)
+        (!dated || !auto || goal.money() != null || amount.money() != null)
     val keys = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-    val notifications = LocalAssets.current?.notifications
-    FoldLedgerBottomSheet(if (old == null) "新建专款荷包" else "编辑专款荷包",
+    val assets = LocalAssets.current
+    FoldLedgerBottomSheet(if (old == null) "新建存钱罐" else "编辑存钱罐",
         onDismiss = dismiss, open = open, size = OverlaySize.FORM, footerContent = {
-            BillioStickyFooter {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 FoldLedgerSecondaryButton(if (old == null) "返回" else "取消", if (old == null) back else dismiss)
                 FoldLedgerPrimaryButton("保存", {
-                    val rule = r.copy(targetAmountMinor = goal.money(), payoutCycle = cycle,
+                    val rule = r.copy(
+                        openingDepositDay = if (hasOpening && included && (enabled || match))
+                            LocalDate.now().toEpochDay() else r.openingDepositDay,
+                        targetAmountMinor = goal.money(), payoutCycle = cycle,
                         autoDepositEnabled = enabled, autoDepositFrequency = frequency,
-                        autoDepositSourceAccountId = source.takeIf { deposit.money() != null },
+                        autoDepositSourceAccountId = source.takeUnless { independent },
+                        standalone = independent, matchReceipts = match, depositNote = memo.trim(),
+                        everyDays = if (custom && enabled) requireNotNull(days.toIntOrNull()) else 1,
                         autoDepositAmountMinor = deposit.money() ?: 0L, autoPayoutEnabled = auto && dated,
                         payoutDayOfMonth = if (dated) day.toInt() else 1, payoutMonth = if (annual) month.toInt() else 1,
-                        payoutAmountMinor = amount.money(), payoutCategoryId = primary, payoutSubCategoryId = sub,
+                        payoutAmountMinor = amount.money().takeIf { dated }, payoutCategoryId = primary, payoutSubCategoryId = sub,
                         payoutCountInBudget = budget)
                     save((old ?: AssetAccountEntity(name = "", kind = "OTHER", colorToken = "gold",
                         accountGroup = AccountGroup.SAVINGS_POCKET)).copy(name = name.trim(), pocket = rule,
-                        autoMatchKeywords = words.trim().ifBlank { null }))
-                    if (dated) notifications?.invoke()
+                        initialBalanceMinor = old?.initialBalanceMinor ?: requireNotNull(balance), includeInNetWorth = !independent || countInWorth,
+                        autoMatchKeywords = words.trim().ifBlank { null }),
+                        expected?.let { JarBalanceEdit(it, requireNotNull(balance)) })
                 }, Modifier.weight(1f), enabled = valid)
             }
         }) {
-        val modes = listOf("月付专款", "年付专款", "灵活攒钱")
+        val modes = listOf("按月攒", "按年攒", "灵活攒")
+        if (old == null) {
+            BillioSectionLabel("快速设置")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf("月车贷", "年车险").forEachIndexed { index, preset ->
+                    FoldLedgerSecondaryButton(preset, {
+                        name = preset
+                        cycle = if (index == 0) PayoutCycle.MONTHLY else PayoutCycle.YEARLY
+                        primary = if (index == 0) -1L else -2L
+                        sub = null
+                        budget = index == 0
+                        auto = false
+                        enabled = true
+                        custom = false
+                        frequency = ScheduleFrequency.DAILY
+                        day = "31"
+                        month = "12"
+                    }, Modifier.weight(1f))
+                }
+            }
+        }
+        BillioFormFieldRow("罐名", name, { name = it.take(24) }, placeholder = "给存钱罐起个名字")
         Choices(modes, modes[cycle.ordinal]) { label ->
             val next = PayoutCycle.entries[modes.indexOf(label)]
             if (next != cycle || old == null && name.isBlank()) {
@@ -116,48 +156,81 @@ internal fun PocketEditor(old: AssetAccountEntity?, funds: List<AssetAccountEnti
                 if (old == null) {
                     primary = when (next) { PayoutCycle.MONTHLY -> -1L; PayoutCycle.YEARLY -> -2L; else -> null }
                     sub = null
-                    if (name in listOf("", "车贷小荷包", "保险小荷包")) name = when (next) {
-                        PayoutCycle.MONTHLY -> "车贷小荷包"
-                        PayoutCycle.YEARLY -> "保险小荷包"
+                    if (name in listOf("", "月车贷", "年车险")) name = when (next) {
+                        PayoutCycle.MONTHLY -> "月车贷"
+                        PayoutCycle.YEARLY -> "年车险"
                         else -> ""
                     }
                 }
             }
         }
-        BillioFormFieldRow("名称", name, { name = it.take(24) }, placeholder = "车贷小荷包")
-        FoldLedgerSelectionRow("定时转入", enabled, { enabled = it })
-        BillioSectionLabel("扣款资金账户")
-        if (funds.isEmpty()) Text("请先添加计入净资产的资金账户", color = Colors.WarmSecondaryInk)
-        val labels = funds.associate { a -> a.id to (a.name + a.lastFour.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty() +
-            if (funds.count { it.name == a.name && it.lastFour == a.lastFour } > 1) " #${a.id}" else "") }
-        Choices(labels.values.toList(), labels[source]) { label -> source = labels.entries.first { it.value == label }.key }
-        BillioFormFieldRow(if (enabled) "每次划转" else "回执匹配金额", deposit, { deposit = it },
-            placeholder = if (enabled) "输入金额" else "选填", keyboardOptions = keys)
+        BillioFormFieldRow(if (annual) "每年目标" else if (dated) "每月目标" else "目标金额", goal,
+            { goal = it }, placeholder = "选填", keyboardOptions = keys)
+        BillioFormFieldRow("已有存款", opening, { opening = it }, placeholder = "0.00", keyboardOptions = keys)
+        if (balance == null) Text("请输入有效金额，最多两位小数", color = Colors.WarmSecondaryInk, fontSize = 12.sp)
+        else if (old != null) Text("填写当前余额，已包含之前的存取记录。", color = Colors.WarmSecondaryInk, fontSize = 12.sp)
+        else if (hasOpening) Text("计入存钱罐余额，不记收入，不从账户扣钱。", color = Colors.WarmSecondaryInk, fontSize = 12.sp)
+        BillioFormFieldRow("存款备注", memo, { memo = it.take(100) }, placeholder = "显示在首页账单")
+        BillioSectionLabel("存钱方式")
+        Choices(listOf("独立记存款", "关联资金账户"), if (independent) "独立记存款" else "关联资金账户") {
+            independent = it == "独立记存款"
+        }
+        if (independent) {
+            FoldLedgerSelectionRow("计入净资产", countInWorth, { countInWorth = it })
+        } else {
+            Text("转入时扣减对应账户余额，存钱罐计入净资产。", color = Colors.WarmSecondaryInk, fontSize = 12.sp)
+            if (funds.isEmpty()) Text("暂无可关联的资金账户", color = Colors.WarmSecondaryInk)
+            val labels = funds.associate { a -> a.id to (a.name + a.lastFour.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty() +
+                if (funds.count { it.name == a.name && it.lastFour == a.lastFour } > 1) " #${a.id}" else "") }
+            Choices(labels.values.toList(), labels[source]) { label -> source = labels.entries.first { it.value == label }.key }
+        }
+        FoldLedgerSelectionRow("按计划存入", enabled, { enabled = it })
+        FoldLedgerSelectionRow("识别小荷包扣款通知", match, { match = it })
+        if (enabled || match) BillioFormFieldRow(if (enabled) "每次存入" else "通知匹配金额", deposit, { deposit = it },
+            placeholder = "输入金额", keyboardOptions = keys)
+        if (hasOpening && (enabled || match)) {
+            FoldLedgerSelectionRow("已有存款包含今天这笔", included, { included = it })
+            if (included) Text("今天不再自动记存款。", color = Colors.WarmSecondaryInk, fontSize = 12.sp)
+        }
+        if (match) {
+            BillioFormFieldRow("通知关键词", words, { words = it.take(120) }, placeholder = "选填，用逗号分隔")
+            Text("需开启自动记账和通知读取。相同罐、同日同额的计划和通知只记一次。", color = Colors.WarmSecondaryInk, fontSize = 12.sp)
+        }
         if (enabled) {
-            Choices(frequencies.map { it.label }, frequency.label) { label -> frequency = frequencies.first { it.label == label } }
+            Choices(frequencies.map { it.label } + "每隔几天", if (custom) "每隔几天" else frequency.label) { label ->
+                custom = label == "每隔几天"
+                frequency = if (custom) ScheduleFrequency.DAILY else frequencies.first { it.label == label }
+            }
+            if (custom) BillioFormFieldRow("间隔天数", days, { days = it.filter(Char::isDigit).take(3) },
+                placeholder = "1–365", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            Text(if (old != null && r.autoDepositEnabled) "仅记录存款，不会发起实际扣款。" else if (hasOpening && included) "从下个周期开始记存款，不会发起实际扣款。" else "从今天开始记存款，不会发起实际扣款。", color = Colors.WarmSecondaryInk, fontSize = 12.sp)
             if (dated) deposit.money()?.let {
                 val count = when (frequency) {
                     ScheduleFrequency.DAILY -> if (annual) 365 else 30
                     ScheduleFrequency.WEEKLY -> if (annual) 52 else 4
                     else -> if (annual) 12 else 1
                 }
-                val estimate = it * count
+                val estimate = it * ((count - 1) / (if (custom) days.toIntOrNull()?.coerceAtLeast(1) ?: 1 else 1) + 1)
                 FoldLedgerTextAction("约 ${MoneyFormatter.formatDisplay(estimate)}/${if (annual) "年" else "月"} · 设为目标",
                     { goal = estimate.edit() })
             }
         }
-        BillioFormFieldRow("周期目标", goal, { goal = it }, placeholder = "选填", keyboardOptions = keys)
-        BillioFormFieldRow("匹配词", words, { words = it.take(120) }, placeholder = "多个词用逗号分隔")
-        BillioSectionLabel("支取付款")
+        if (dated) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            BillioSectionLabel("到期安排")
+            if (assets != null && !assets.scheduledNotifications) {
+                FoldLedgerTextAction("到期提醒未开启  ›", assets.notifications)
+            }
+        }
         if (annual) BillioFormFieldRow("月份", month, { month = it.take(2) }, placeholder = "1–12", keyboardOptions = keys)
         if (dated) {
             BillioFormFieldRow("支取日", day, { day = it.take(2) }, placeholder = "1–31", keyboardOptions = keys)
             Choices(listOf("仅到期提醒", "到期自动记支出"), if (auto) "到期自动记支出" else "仅到期提醒") { auto = it.startsWith("到期") }
         }
-        BillioFormFieldRow("支取金额", amount, { amount = it }, placeholder = if (auto) "默认周期目标" else "默认荷包余额", keyboardOptions = keys)
-        CategoryChoice(repo, primary, sub, true) { p, s -> primary = p; sub = s }
-        FoldLedgerSelectionRow("计入当月日常预算", budget, { budget = it })
-        if (enabled || auto) Text("仅在账本中记录，不发起银行扣款。", color = Colors.WarmSecondaryInk, fontSize = 12.sp)
+        if (dated) BillioFormFieldRow("支取金额", amount, { amount = it }, placeholder = if (auto) "默认周期目标" else "默认存钱罐余额", keyboardOptions = keys)
+        if (dated) CategoryChoice(repo, primary, sub, true) { p, s -> primary = p; sub = s }
+        if (dated) FoldLedgerSelectionRow("计入当月日常预算", budget, { budget = it })
+        if (!enabled && auto) Text("仅在账本中记录，不发起银行扣款。", color = Colors.WarmSecondaryInk, fontSize = 12.sp)
     }
 }
 
@@ -189,7 +262,7 @@ internal fun PocketRow(row: AssetAccountOverview, data: AssetPortfolioSnapshot, 
     Column(Modifier.fillMaxWidth().clickable(onClick = click).padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AccountLogo(row.account, 30.dp)
+            JarLogo(row.account, 36.dp)
             Text(row.account.name, Modifier.weight(1f).padding(horizontal = 8.dp), color = Colors.WarmInk,
                 fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Text(data.show(row.currentBalanceMinor), color = Colors.WarmInk, fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -200,7 +273,7 @@ internal fun PocketRow(row: AssetAccountOverview, data: AssetPortfolioSnapshot, 
         if (target != null && !data.prefs.hidden) FoldLedgerVisualBar(
             listOf(fraction to Colors.AccentYellow, (1f - fraction) to Colors.SoftRecessedBg), height = 5.dp)
         val label = if (rule.autoDepositEnabled)
-            "${rule.autoDepositFrequency.label}转入 ${data.show(rule.autoDepositAmountMinor)}" else "手动攒钱"
+            "${rule.frequencyLabel()}存 ${data.show(rule.autoDepositAmountMinor)}" else if (rule.matchReceipts && rule.autoDepositAmountMinor > 0) "通知存入" else "手动攒钱"
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("$label · ${rule.payoutCycle.label}", Modifier.weight(1f), color = Colors.WarmSecondaryInk, fontSize = 12.sp)
             if (target != null && !data.prefs.hidden) Text(if (row.currentBalanceMinor >= target) "已达标"
@@ -240,8 +313,8 @@ internal fun PocketActions(row: AssetAccountOverview, data: AssetPortfolioSnapsh
         Text("${LocalDate.ofEpochDay(it)} · " + if (r.autoPayoutEnabled) "自动记支出" else "到期提醒",
             color = Colors.WarmSecondaryInk, fontSize = 13.sp)
     }
-    FoldLedgerPrimaryButton("支取付款（记支出）", { pay = true }, Modifier.fillMaxWidth())
-    FoldLedgerSecondaryButton("手动转入", transfer, Modifier.fillMaxWidth())
+    if (r.standalone) StandaloneActions(row, repo) else FoldLedgerPrimaryButton("手动转入", transfer, Modifier.fillMaxWidth())
+    FoldLedgerSecondaryButton("付款并记支出", { pay = true }, Modifier.fillMaxWidth())
     PayDialog(row, data, repo, pay) { pay = false }
 }
 
@@ -261,7 +334,7 @@ private fun PayDialog(row: AssetAccountOverview, data: AssetPortfolioSnapshot, r
         val value = amount.money()
         val short = value != null && value > item.currentBalanceMinor
         FoldLedgerBottomSheet("支付并核销", onDismiss = dismiss, open = open, size = OverlaySize.FORM, footerContent = {
-            BillioStickyFooter {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 FoldLedgerSecondaryButton("取消", dismiss)
                 FoldLedgerPrimaryButton("确认记支出", {
                     if (!busy) {

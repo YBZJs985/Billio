@@ -38,6 +38,7 @@ internal fun ClaimCard(open: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label("项目报销", Modifier.weight(1f), 17, true)
             Label(when {
+                !data.data.prefs.enabled || LocalClaimEntry.current != true -> "开启报销  ›"
                 data.ongoingCount > 0 -> "${data.ongoingCount} 个进行中项目  ›"
                 !empty -> "查看明细  ›"
                 data.settledIds.isNotEmpty() -> "已全部结清  ›"
@@ -56,9 +57,9 @@ private fun Summary(project: ClaimProject?, lines: List<ClaimLine>, category: Lo
         Label("待报销")
         Label(pending.sumClaims().yuan(), size = 30, bold = true)
         Row(Modifier.fillMaxWidth()) {
-            states.forEach { (id, label) ->
+            states.forEach { (id, _) ->
                 Column(Modifier.weight(1f)) {
-                    Label(label, size = 12)
+                    ClaimStatus(id)
                     Label(if (id == PENDING) "${pending.size} 笔" else lines.filter { it.record.status == id }.sumClaims().yuan(),
                         size = 14, bold = true)
                 }
@@ -77,7 +78,14 @@ private fun Summary(project: ClaimProject?, lines: List<ClaimLine>, category: Lo
             Rule()
             Strip {
                 lines.groupBy { it.category }.toList().sortedByDescending { it.second.sumClaims() }.forEach { (cat, items) ->
-                    Pill("${cat.name} ${items.sumClaims().yuan()}", category == cat.id) { filter(cat.id.takeUnless { category == it }) }
+                    Row(Modifier.clip(Shape.ChipShape)
+                        .background(if (category == cat.id) C.WarmSelectedChip else androidx.compose.ui.graphics.Color.Transparent)
+                        .clickable { filter(cat.id.takeUnless { category == it }) }.padding(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ClaimCategoryIcon(cat.name, 22.dp)
+                        Label(cat.name, size = 12, bold = category == cat.id)
+                        Label(items.sumClaims().yuan(), size = 13, bold = true)
+                    }
                 }
             }
         }
@@ -85,37 +93,59 @@ private fun Summary(project: ClaimProject?, lines: List<ClaimLine>, category: Lo
 }
 
 @Composable
+internal fun ClaimStatus(status: String, modifier: Modifier = Modifier) {
+    val color = when (status) {
+        PENDING -> C.WarmDangerInk
+        SUBMITTED -> C.TintGoldInk
+        else -> C.IncomeGreen
+    }
+    LedgerRecordStatus(states.getValue(status), color, modifier, dot = if (status == SUBMITTED) C.AccentYellow else color)
+}
+
+@Composable
 private fun Detail(line: ClaimLine, multiple: Boolean, checked: Boolean, select: () -> Unit, advance: () -> Unit) {
     val row = line.record
-    Row(Modifier.fillMaxWidth().clickable(onClick = select).padding(vertical = 6.dp),
-        Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        if (multiple) Pill(if (checked) "✓" else "○", checked, click = select)
-        else TransactionIconBadge(line.bill.customIconValue?.let {
-            com.foldledger.app.core.data.DisplayIcon(line.bill.customIconType.orEmpty(), it)
-        }, 36.dp) {
-            Box(Modifier.size(36.dp).background(C.AccentYellow.copy(alpha = .2f), Shape.BadgeShape),
-                contentAlignment = Alignment.Center) { Label(line.category.name.take(1), size = 16, bold = true) }
-        }
-        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-            Label(line.title, size = 15, bold = true)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (line.overdue(LocalDate.now())) Label("● ", size = 10, color = C.CostWarnAmber)
-                Label(listOfNotNull(line.date.toString(), line.project?.name).joinToString(" · "), size = 12)
-            }
-            Strip {
-                Label(line.category.name, Modifier.background(C.AccentYellow.copy(alpha = .16f),
-                    Shape.ChipShape).padding(horizontal = 8.dp, vertical = 2.dp), 11)
-                if (row.receipt != "NONE") Label(receipts.getValue(row.receipt), size = 11)
-                if (row.paths().isNotEmpty()) Label("▧ ${row.paths().size}", size = 11)
+    val note = row.note.trim().takeIf { it.isNotEmpty() && it != line.title.trim() }
+    val files = remember(row.files) { row.paths().size }
+    val advanceLabel = when (row.status) {
+        PENDING -> "标记为已提交"
+        SUBMITTED -> "确认报销到账"
+        else -> "编辑报销信息"
+    }
+    LedgerRecordRow(
+        title = line.title,
+        selected = multiple && checked,
+        clickLabel = if (multiple) "选择账单" else "编辑报销信息",
+        onClick = select,
+        leading = {
+            if (multiple) BillioCheckDot(checked)
+            else TransactionIconBadge(line.bill.customIconValue?.let {
+                com.foldledger.app.core.data.DisplayIcon(line.bill.customIconType.orEmpty(), it)
+            }, 36.dp) { ClaimCategoryIcon(line.category.name, 36.dp) }
+        },
+        details = {
+            if (note != null) Text(note, fontSize = 13.sp, color = C.InkSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(line.date.toString(), line.project?.name, line.category.name.takeUnless { it == line.title })
+                .joinToString(" · "), fontSize = 12.sp, color = C.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (row.receipt != "NONE" || files > 0 || line.overdue(LocalDate.now())) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (row.receipt != "NONE") {
+                        ReceiptIcon(row.receipt, 15.dp)
+                        Label(receipts.getValue(row.receipt), size = 11)
+                    }
+                    if (files > 0) Label("$files 张凭证", size = 11)
+                    if (line.overdue(LocalDate.now())) Label("超过 30 天", size = 11, color = C.WarmDangerInk)
+                }
             }
             if (line.amount != line.cost) Label("实报 ${line.amount.yuan()} · 自费 ${line.own.yuan()}", size = 11)
+        },
+        trailing = {
+            LedgerRecordAmount(line.cost.yuan())
+            ClaimStatus(row.status, Modifier.then(if (multiple) Modifier else Modifier.clickable(
+                role = androidx.compose.ui.semantics.Role.Button, onClickLabel = advanceLabel, onClick = advance))
+                .heightIn(min = 34.dp))
         }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Label(line.cost.yuan(), size = 16, bold = true)
-            Pill(states.getValue(row.status), row.status == SUBMITTED, click = if (multiple) select else advance)
-        }
-    }
-    Rule()
+    )
 }
 
 @Composable
@@ -173,6 +203,10 @@ internal fun ClaimWorkspace(spec: AdaptiveLayoutSpec, clearance: LocalizedCutout
                             } }
                             item { CategoryManager() }
                         } else {
+                            item {
+                                ClaimEntrySwitch()
+                                Rule()
+                            }
                             item { ProjectPicker(project?.id, true) { projectId = it; category = null } }
                             if (project != null) item {
                                 Strip {
@@ -186,12 +220,14 @@ internal fun ClaimWorkspace(spec: AdaptiveLayoutSpec, clearance: LocalizedCutout
                             }
                             item { Summary(project, lines, category) { category = it } }
                             item {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    LiquidGlassSegmentedControl(states.values.toList() + "全部", index, { index = it }, Modifier.fillMaxWidth())
+                                Column {
+                                    LiquidGlassSegmentedControl(states.values.toList() + "全部", index, { index = it },
+                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 9.dp))
                                     Strip {
-                                        Pill("一键复制") { copy = true }
-                                        Pill(if (multi) "完成" else "多选", multi) { if (multi) clear() else multi = true }
-                                        if (data.data.prefs.enabled && project?.archived != true) Pill("＋ 从历史订单转入") { history = true }
+                                        FoldLedgerTextAction("一键复制", { copy = true })
+                                        FoldLedgerTextAction(if (multi) "完成" else "多选", { if (multi) clear() else multi = true })
+                                        if (data.data.prefs.enabled && project?.archived != true)
+                                            FoldLedgerTextAction("＋ 从历史订单转入", { history = true })
                                     }
                                 }
                             }

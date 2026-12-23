@@ -1,5 +1,6 @@
 package com.foldledger.app.widget
 
+import com.foldledger.app.core.data.BudgetPeriod
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
@@ -48,6 +49,15 @@ class WidgetSettingsActivity : ComponentActivity() {
             var page by rememberSaveable { mutableIntStateOf(0) }
             var slot by rememberSaveable { mutableIntStateOf(0) }
             var keySlot by rememberSaveable { mutableIntStateOf(0) }
+            val slots = style.slots(shape)
+            val settings by container.preferencesRepository.budget.collectAsState(null)
+            val budget by produceState<BudgetPeriod?>(null, settings, style.hidden, style.first, style.second) {
+                value = null
+                if (!style.hidden && (style.first.needsBudget || style.second.needsBudget)) {
+                    val zone = java.time.ZoneId.systemDefault()
+                    settings?.observe(container.database, java.time.LocalDate.now(zone), zone)?.collect { value = it }
+                }
+            }
             val stats by produceState<Totals?>(null, style.period) {
                 value = null
                 value = readTotals(container, style.period)
@@ -75,8 +85,7 @@ class WidgetSettingsActivity : ComponentActivity() {
                             FoldLedgerHeading("桌面小组件", Modifier.weight(1f))
                             FoldLedgerTextAction("取消", { finish() })
                         }
-                        val pages = if (shape.slots > 0) listOf("预览", "方案", "指标", "快捷键", "外观")
-                            else listOf("预览", "方案", "快捷键", "外观")
+                        val pages = listOf("预览", "方案", "指标", "快捷键", "外观")
                         val tab = pages.getOrElse(page) { "预览" }
                         FoldLedgerSegmentedPill(pages, page.coerceAtMost(pages.lastIndex), { page = it }, Modifier.fillMaxWidth())
                         fun update(next: Style) { encoded = next.encode() }
@@ -85,7 +94,7 @@ class WidgetSettingsActivity : ComponentActivity() {
                             val pinned = tab != "预览" && maxHeight >= (shape.height + 222).dp
                             @Composable fun Preview() {
                                 WidgetGallery(id, shape, style, stats, recommendation, count,
-                                    if (style.period2 == style.period) stats else other, portfolio, tab == "预览")
+                                    if (style.period2 == style.period) stats else other, portfolio, budget, tab == "预览")
                             }
                             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 if (pinned) Preview()
@@ -97,7 +106,7 @@ class WidgetSettingsActivity : ComponentActivity() {
                                             "预览" -> {
                                                 FoldLedgerSegmentedPill(Palette.entries.map { it.label }, style.palette.ordinal,
                                                     { update(style.copy(palette = Palette.entries[it])) }, Modifier.fillMaxWidth())
-                                                if (shape.slots > 0) FoldLedgerSelectionRow("在桌面显示金额", !style.hidden,
+                                                if (slots > 0) FoldLedgerSelectionRow("在桌面显示金额", !style.hidden,
                                                     { update(style.copy(hidden = !it)) })
                                             }
                                             "方案" -> {
@@ -109,29 +118,36 @@ class WidgetSettingsActivity : ComponentActivity() {
                                                 FoldLedgerTextAction("恢复默认", { update(Style.decode(null, fallback)) })
                                             }
                                             "快捷键" -> {
-                                                val vertical = shape in setOf(Shape.TALL, Shape.COLUMN, Shape.RAIL)
-                                                val labels = if (vertical) listOf("上方", "下方") else listOf("左侧", "右侧")
-                                                FoldLedgerSegmentedPill(listOf(labels[0] + " · " + style.primary.label,
-                                                    labels[1] + " · " + style.secondary.label), keySlot,
-                                                    { keySlot = it }, Modifier.fillMaxWidth())
-                                                val current = if (keySlot == 0) style.primary else style.secondary
-                                                ChoiceGrid(Quick.entries.map { it.label }, current.ordinal, 4) {
-                                                    val next = Quick.entries[it]
-                                                    val a = style.primary
-                                                    val b = style.secondary
-                                                    update(if (keySlot == 0) style.actions(next, if (next == b) a else b)
-                                                        else style.actions(if (next == a) b else a, next))
+                                                FoldLedgerSelectionRow("显示快捷入口", style.showActions,
+                                                    { update(style.copy(showActions = it)) })
+                                                if (style.showActions) {
+                                                    val vertical = shape in setOf(Shape.TALL, Shape.COLUMN, Shape.RAIL)
+                                                    val labels = if (vertical) listOf("上方", "下方") else listOf("左侧", "右侧")
+                                                    FoldLedgerSegmentedPill(listOf(labels[0] + " · " + style.primary.label,
+                                                        labels[1] + " · " + style.secondary.label), keySlot,
+                                                        { keySlot = it }, Modifier.fillMaxWidth())
+                                                    val current = if (keySlot == 0) style.primary else style.secondary
+                                                    ChoiceGrid(Quick.entries.map { it.label }, current.ordinal, 4) {
+                                                        val next = Quick.entries[it]
+                                                        val a = style.primary
+                                                        val b = style.secondary
+                                                        update(if (keySlot == 0) style.actions(next, if (next == b) a else b)
+                                                            else style.actions(if (next == a) b else a, next))
+                                                    }
+                                                    FoldLedgerTextAction("交换位置", { update(style.actions(style.secondary, style.primary)) })
+                                                    if (current == Quick.COMMON) FrequentHint()
                                                 }
-                                                FoldLedgerTextAction("交换位置", { update(style.actions(style.secondary, style.primary)) })
-                                                if (current == Quick.COMMON) FrequentHint()
                                             }
                                             "指标" -> {
-                                                if (shape.slots == 2) {
-                                                    val names = if (shape == Shape.COLUMN) listOf("上方", "下方") else listOf("左侧", "右侧")
+                                                if (slots == 0) FoldLedgerTextAction("切换为仅显示指标", {
+                                                    update(style.copy(showActions = false))
+                                                })
+                                                if (slots == 2) {
+                                                    val names = if (shape in setOf(Shape.COLUMN, Shape.SQUARE, Shape.RAIL)) listOf("上方", "下方") else listOf("左侧", "右侧")
                                                     FoldLedgerSegmentedPill(listOf(names[0] + " · " + style.first.label,
                                                         names[1] + " · " + style.second.label), slot, { slot = it }, Modifier.fillMaxWidth())
                                                 }
-                                                MetricControls(style, slot == 1 && shape.slots == 2, portfolio, ::update)
+                                                if (slots > 0) MetricControls(style, slot == 1 && slots == 2, portfolio, ::update)
                                             }
                                             else -> {
                                                 FoldLedgerBody("配色")
@@ -139,7 +155,7 @@ class WidgetSettingsActivity : ComponentActivity() {
                                                     { update(style.copy(palette = Palette.entries[it])) }, Modifier.fillMaxWidth())
                                                 FoldLedgerSelectionRow("提示待确认账单", style.showPending,
                                                     { update(style.copy(showPending = it)) })
-                                                if (shape.slots > 0) FoldLedgerSelectionRow("在桌面显示金额", !style.hidden,
+                                                if (slots > 0) FoldLedgerSelectionRow("在桌面显示金额", !style.hidden,
                                                     { update(style.copy(hidden = !it)) })
                                                 FoldLedgerTextAction("每日支出提醒 · " + (if (daily.enabled) daily.time.toString() else "未开启") + "  ›", {
                                                     startActivity(Intent(this@WidgetSettingsActivity, com.foldledger.app.MainActivity::class.java)
@@ -173,7 +189,7 @@ class WidgetSettingsActivity : ComponentActivity() {
 @Composable
 private fun WidgetGallery(
     id: Int, current: Shape, style: Style, stats: Totals?, recommendation: FrequentBill?, count: Int,
-    second: Totals?, portfolio: AssetPortfolioSnapshot?, all: Boolean
+    second: Totals?, portfolio: AssetPortfolioSnapshot?, budget: BudgetPeriod?, all: Boolean
 ) {
     BoxWithConstraints(
         Modifier.fillMaxWidth().background(FoldLedgerColors.SubtleDivider, FoldLedgerWorkspaceTokens.SettingsShape)
@@ -196,7 +212,7 @@ private fun WidgetGallery(
                         modifier = Modifier.requiredSize(shape.width.dp, shape.height.dp).scale(ratio),
                         update = { frame ->
                             val views = render(frame.context, id, shape, style, stats, recommendation, count, preview = true,
-                                secondTotals = second, portfolio = portfolio)
+                                secondTotals = second, portfolio = portfolio, budget = budget)
                             frame.removeAllViews()
                             frame.addView(views.apply(frame.context, frame))
                         }
@@ -273,6 +289,7 @@ private fun MetricControls(style: Style, second: Boolean, portfolio: AssetPortfo
     if (metric == Metric.REPEAT) FrequentHint()
     for ((name, group) in listOf(
         "收支 · 全部账本" to Metric.entries.filter { it.periodBased },
+        "支出预算" to Metric.entries.filter { it.needsBudget },
         "资产" to Metric.entries.filter { it.needsAssets },
         "记账" to listOf(Metric.REPEAT, Metric.PENDING)
     )) {
@@ -293,6 +310,8 @@ internal fun presets(base: Style): List<Pair<String, Style>> {
             account = null, account2 = null)
     return listOf(
         "日常收支" to preset(Metric.SPEND, Metric.EARN, Quick.OUT, Quick.IN),
+        "支出预算" to base.copy(first = Metric.BUDGET_LEFT, second = Metric.BUDGET_DAILY,
+            account = null, account2 = null, showActions = false),
         "今日与本月" to preset(Metric.SPEND, Metric.NET, Quick.DAILY, Quick.OUT, Period.DAY, Period.MONTH),
         "高频记账" to preset(Metric.REPEAT, Metric.COUNT, Quick.COMMON, Quick.OUT),
         "账单核对" to preset(Metric.PENDING, Metric.COUNT, Quick.QUEUE, Quick.SEARCH),

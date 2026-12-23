@@ -142,7 +142,10 @@ internal fun ClaimEditor(line: ClaimLine, close: () -> Unit) {
             if (confirmation.isEmpty()) commit("")
         }) {
         ProjectPicker(project) { project = it }
-        CategoryPicker(category, receipt, { category = it }, { receipt = it })
+        Column(Modifier.fillMaxWidth().clip(Shape.InsetShape).background(C.SoftRecessedBg)) {
+            ClaimFields(category, receipt, { category = it }, { receipt = it })
+        }
+        Label("报销状态", bold = true)
         LiquidGlassSegmentedControl(states.values.toList(), states.keys.indexOf(status), { status = states.keys.elementAt(it) }, Modifier.fillMaxWidth())
         if (row.status == PAID && status == PAID) {
             FoldLedgerInputField(actual, { actual = it }, label = "实报金额（元）")
@@ -151,7 +154,7 @@ internal fun ClaimEditor(line: ClaimLine, close: () -> Unit) {
                 Label("批次 #${batch.id} · ${batch.total.yuan()} · ${account ?: if (batch.accountId == null) "仅标记" else "已归档账户"} ${batch.note}")
             }
         }
-        FoldLedgerInputField(note, { note = it }, label = "报销备注", placeholder = line.title)
+        FoldLedgerInputField(note, { note = it }, label = "报销备注", placeholder = "选填")
         Thumbs(files) { files = files - it }
         Strip {
             Pill("＋ 凭证") { picker.launch("image/*") }

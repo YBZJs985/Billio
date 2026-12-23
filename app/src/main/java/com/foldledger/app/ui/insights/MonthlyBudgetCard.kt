@@ -105,7 +105,7 @@ internal fun MonthlyBudgetCard(today: LocalDate, zone: ZoneId) {
             BillioFeatureIcon(BillioFeatureGlyph.BUDGET, size = 20.dp)
             Spacer(Modifier.width(7.dp))
             Text("每月支出预算", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ink.InkPrimary)
-            Text(when (budget?.amount) { null -> ""; 0L -> "设置预算"; else -> "调整" }, color = Ink.TintGoldInk, fontSize = 14.sp)
+            Text(when (budget?.amount) { null -> ""; 0L -> "设置预算"; else -> "调整" }, color = Ink.InkPrimary, fontSize = 14.sp)
         }
         if (budget != null && budget.amount > 0) {
             val excess = period.balance < 0

@@ -64,6 +64,7 @@ import com.foldledger.app.core.database.entity.TransactionLedgerEntity
  */
 @Database(
     entities = [
+        com.foldledger.app.core.database.entity.SavingEntry::class,
         ClaimPrefs::class, ClaimProject::class, ClaimCategory::class, ClaimBatch::class, Claim::class,
         CategoryEntity::class,
         TransactionEntity::class,
@@ -102,7 +103,7 @@ import com.foldledger.app.core.database.entity.TransactionLedgerEntity
         MoneyFlowTitleHistoryEntity::class,
         com.foldledger.app.core.ai.ChatMessage::class
     ],
-    version = 21,
+    version = 23,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -659,6 +660,30 @@ abstract class FoldLedgerDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) = migrateClaims(db)
         }
 
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE saving_entries (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, jarId INTEGER NOT NULL, amount INTEGER NOT NULL, atMs INTEGER NOT NULL, note TEXT NOT NULL, day TEXT NOT NULL, automatic INTEGER, FOREIGN KEY(jarId) REFERENCES asset_accounts(id) ON UPDATE NO ACTION ON DELETE RESTRICT)")
+                db.execSQL("CREATE UNIQUE INDEX index_saving_entries_jarId_day_amount_automatic ON saving_entries(jarId,day,amount,automatic)")
+                db.execSQL("CREATE INDEX index_saving_entries_atMs ON saving_entries(atMs)")
+            }
+        }
+
+        // Releases 108 and 109 forced every independent jar into net worth.
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val codec = com.foldledger.app.core.database.entity.PocketCodec()
+                val independent = mutableListOf<Long>()
+                db.query("SELECT id, pocket FROM asset_accounts WHERE pocket IS NOT NULL").use { rows ->
+                    while (rows.moveToNext()) {
+                        if (codec.decode(rows.getString(1))?.standalone == true) independent.add(rows.getLong(0))
+                    }
+                }
+                independent.forEach { id ->
+                    db.execSQL("UPDATE asset_accounts SET include_in_net_worth=0 WHERE id=?", arrayOf(id))
+                }
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -678,7 +703,7 @@ abstract class FoldLedgerDatabase : RoomDatabase() {
             MIGRATION_16_17,
             MIGRATION_17_18,
             MIGRATION_18_19,
-            MIGRATION_19_20, MIGRATION_20_21
+            MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23
         )
 
         fun create(context: Context): FoldLedgerDatabase {

@@ -25,6 +25,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.drop
+import com.foldledger.app.core.data.BudgetPeriod
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -145,8 +148,11 @@ internal object WidgetUpdates {
             val container = app.appContainer
             if (observer?.isActive != true) {
                 observer = scope.launch {
+                    launch {
+                        container.preferencesRepository.budget.drop(1).collect { WidgetUpdates.launch(app) {} }
+                    }
                     container.database.invalidationTracker.createFlow("transactions", "refund_links", "claims", "claim_prefs", "categories", "ledger_books",
-                        "ledger_book_categories", "transaction_ledgers", "transaction_assets", "asset_accounts", "pending_auto_records", "asset_transfers", "asset_preferences",
+                        "ledger_book_categories", "transaction_ledgers", "transaction_assets", "asset_accounts", "pending_auto_records", "asset_transfers", "saving_entries", "asset_preferences",
                         "money_flow_items", "money_flow_settlements", "money_flow_allocations", emitInitialState = false)
                         .collect { launch(app) {} }
                 }
@@ -159,12 +165,14 @@ internal object WidgetUpdates {
             var checked = false
             var portfolio: AssetPortfolioSnapshot? = null
             var checkedAssets = false
+            var checkedBudget = false
+            var budget: BudgetPeriod? = null
             for ((id, fallback) in ids) {
                 val style = Style.decode(app.styles().getString(id.toString(), null), fallback)
                 val opts = manager.getAppWidgetOptions(id)
                 val sizes = sizes(opts, fallback)
-                val metrics = listOf(style.first, style.second).take(sizes.values.maxOf { it.slots })
-                if (!checked && (Metric.REPEAT in metrics || Quick.COMMON in listOf(style.left, style.right))) {
+                val metrics = listOf(style.first, style.second).take(sizes.values.maxOf(style::slots))
+                if (!checked && (Metric.REPEAT in metrics || style.showActions && Quick.COMMON in listOf(style.left, style.right))) {
                     suggested = runCatching { frequentBill(container.database) }.getOrNull()
                     checked = true
                 }
@@ -174,12 +182,18 @@ internal object WidgetUpdates {
                         cache[period] = readTotals(container, period, today, zone)
                     }
                 }
+                if (!checkedBudget && !style.hidden && metrics.any { it.needsBudget }) {
+                    budget = runCatching {
+                        container.preferencesRepository.budget.first().observe(container.database, today, zone).first()
+                    }.getOrNull()
+                    checkedBudget = true
+                }
                 if (!checkedAssets && metrics.any { it.needsAssets }) {
                     checkedAssets = true
                     portfolio = runCatching { container.assetAccounts.snapshot() }.getOrNull()
                 }
                 fun views(shape: Shape) = render(app, id, shape, style, cache[style.period], suggested, pending,
-                    secondTotals = cache[style.period2], portfolio = portfolio)
+                    secondTotals = cache[style.period2], portfolio = portfolio, budget = budget)
                 val remote = if (Build.VERSION.SDK_INT >= 31 && sizes.size > 1) {
                     RemoteViews(sizes.mapValues { views(it.value) })
                 } else views(sizes.values.first())
@@ -209,8 +223,13 @@ internal object WidgetUpdates {
 }
 
 internal fun render(context: Context, id: Int, shape: Shape, style: Style, totals: Totals?, suggested: FrequentBill? = null, pending: Int = 0, preview: Boolean = false,
-    secondTotals: Totals? = totals, portfolio: AssetPortfolioSnapshot? = null): RemoteViews {
-    val layout = when (shape) {
+    secondTotals: Totals? = totals, portfolio: AssetPortfolioSnapshot? = null, budget: BudgetPeriod? = null): RemoteViews {
+    val slots = style.slots(shape)
+    val info = !style.showActions
+    val layout = if (info) when (shape) {
+        Shape.SHORT, Shape.WIDE, Shape.PANEL -> R.layout.widget_info_row
+        else -> R.layout.widget_info_column
+    } else when (shape) {
         Shape.SHORT -> R.layout.widget_short
         Shape.WIDE -> R.layout.widget_wide
         Shape.SQUARE -> R.layout.widget_square
@@ -231,20 +250,24 @@ internal fun render(context: Context, id: Int, shape: Shape, style: Style, total
             else -> R.drawable.widget_paper
         })
         val mini = shape == Shape.SHORT || shape == Shape.TALL || shape == Shape.RAIL
-        if (shape == Shape.PANEL || shape == Shape.SQUARE || shape == Shape.COLUMN) {
+        if (info || shape == Shape.PANEL || shape == Shape.SQUARE || shape == Shape.COLUMN) {
             setInt(R.id.widget_settings, "setColorFilter", if (dark) 0xffb9b9bb.toInt() else 0xff797972.toInt())
         }
-        if (shape == Shape.PANEL) {
+        if (info) {
+            val visibility = if (slots == 2) android.view.View.VISIBLE else android.view.View.GONE
+            setViewVisibility(R.id.widget_stat2, visibility)
+            setViewVisibility(R.id.widget_divider, visibility)
+        } else if (shape == Shape.PANEL) {
             setTextColor(R.id.widget_brand, fg)
         }
-        if (shape.slots == 2) {
+        if (slots == 2) {
             setInt(R.id.widget_divider, "setBackgroundColor", if (dark) 0x26ffffff else 0x19000000)
         }
         val badge = pendingLabel(pending, style.showPending, shape)
         setViewVisibility(R.id.widget_pending, if (badge != null) android.view.View.VISIBLE else android.view.View.GONE)
         if (badge != null) {
             setTextViewText(R.id.widget_badge, badge)
-            if (shape in setOf(Shape.SHORT, Shape.WIDE, Shape.RAIL)) setTextColor(R.id.widget_pending_title, fg)
+            if (!info && shape in setOf(Shape.SHORT, Shape.WIDE, Shape.RAIL)) setTextColor(R.id.widget_pending_title, fg)
             setInt(R.id.widget_badge, "setBackgroundResource", when {
                 dark -> R.drawable.widget_badge_dark
                 gold -> R.drawable.widget_badge_gold
@@ -298,8 +321,10 @@ internal fun render(context: Context, id: Int, shape: Shape, style: Style, total
             if (quick == Quick.COMMON) intent.putExtra("bill", suggested?.transaction?.id ?: -1L)
             if (!preview) setOnClickPendingIntent(view, PendingIntent.getActivity(context, id, intent, flags))
         }
-        button(R.id.widget_expense, style.primary)
-        button(R.id.widget_income, style.secondary)
+        if (!info) {
+            button(R.id.widget_expense, style.primary)
+            button(R.id.widget_income, style.secondary)
+        }
         fun stat(label: Int, value: Int, container: Int, metric: Metric) {
             val repeat = metric == Metric.REPEAT
             val first = container == R.id.widget_stat1
@@ -308,13 +333,16 @@ internal fun render(context: Context, id: Int, shape: Shape, style: Style, total
             val accountId = if (first) style.account else style.account2
             val account = portfolio?.accounts?.firstOrNull { it.account.id == accountId }
             val masked = style.hidden || (metric.needsAssets && portfolio?.prefs?.hidden == true)
+            val budgetValue = if (metric.needsBudget) budgetStat(metric, budget, masked) else null
             val title = when {
+                budgetValue != null -> budgetValue.first
                 repeat -> "常记" + (suggested?.let { " · " + it.category } ?: "")
                 metric == Metric.ACCOUNT -> if (masked) "账户余额" else account?.account?.name ?: "指定账户"
                 metric.periodBased -> period.label + metric.label
                 else -> metric.label
             }
             val text = when {
+                budgetValue != null -> budgetValue.second
                 repeat && suggested == null -> "暂无推荐"
                 masked && !metric.publicCount -> "••••"
                 repeat -> MoneyFormatter.formatDisplay(requireNotNull(suggested).transaction.amountMinor)
@@ -334,7 +362,7 @@ internal fun render(context: Context, id: Int, shape: Shape, style: Style, total
                 }
                 else -> data?.display(metric, false) ?: "—"
             }
-            val compact = shape == Shape.WIDE || shape == Shape.RAIL
+            val compact = shape == Shape.WIDE || shape == Shape.RAIL || shape == Shape.SHORT || shape == Shape.TALL
             setTextViewTextSize(label, TypedValue.COMPLEX_UNIT_DIP, if (compact) 10f else 12f)
             setTextViewText(label, title)
             setTextViewText(value, text)
@@ -348,6 +376,7 @@ internal fun render(context: Context, id: Int, shape: Shape, style: Style, total
                 intent.putExtra("bill", suggested.transaction.id)
             } else intent.action = when {
                 metric == Metric.PENDING -> Quick.QUEUE.action
+                metric.needsBudget -> Quick.BUDGET.action
                 metric.needsAssets -> Quick.ASSETS.action
                 metric == Metric.SPEND && period == Period.DAY -> TODAY
                 repeat -> Quick.OUT.action
@@ -355,7 +384,7 @@ internal fun render(context: Context, id: Int, shape: Shape, style: Style, total
             }
             if (!preview) setOnClickPendingIntent(container, PendingIntent.getActivity(context, id, intent, flags))
         }
-        if (shape.slots > 0) stat(R.id.widget_label1, R.id.widget_value1, R.id.widget_stat1, style.first)
-        if (shape.slots > 1) stat(R.id.widget_label2, R.id.widget_value2, R.id.widget_stat2, style.second)
+        if (slots > 0) stat(R.id.widget_label1, R.id.widget_value1, R.id.widget_stat1, style.first)
+        if (slots > 1) stat(R.id.widget_label2, R.id.widget_value2, R.id.widget_stat2, style.second)
     }
 }

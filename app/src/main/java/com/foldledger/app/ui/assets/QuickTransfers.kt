@@ -34,6 +34,7 @@ import com.foldledger.app.core.data.assets.AssetPortfolioSnapshot
 import com.foldledger.app.core.database.FoldLedgerDatabase
 import com.foldledger.app.core.database.entity.AccountGroup
 import com.foldledger.app.core.database.entity.AssetTransferEntity
+import com.foldledger.app.core.database.entity.SavingEntry
 import com.foldledger.app.core.database.entity.TransferKind
 import com.foldledger.app.core.designsystem.FoldLedgerColors as Colors
 import com.foldledger.app.core.model.LedgerDataMapper
@@ -67,17 +68,36 @@ internal fun monthTransfers(db: FoldLedgerDatabase, month: YearMonthKey, book: L
     }
 }
 
-internal data class TimelineItem(val bill: PreviewTransaction? = null, val transfer: AssetTransferEntity? = null) {
-    val key: Any get() = bill?.id ?: "transfer_" + requireNotNull(transfer).id
-    val time get() = bill?.occurredAtEpochMs ?: transfer?.occurredAtEpochMs ?: 0L
+internal val LocalSavingRows = compositionLocalOf<List<SavingEntry>> { emptyList() }
+
+@Composable
+internal fun monthSavings(db: FoldLedgerDatabase, month: YearMonthKey, book: Long): List<SavingEntry> {
+    // Transfers are portfolio movements, with no per-book association or effect on totals.
+    if (book != 0L) return emptyList()
+    val zone = ZoneId.systemDefault()
+    return key(month, zone) {
+        val flow = remember(db, month, zone) {
+            val first = month.toJavaYearMonth().atDay(1)
+            db.assetAccountDao().monthSavings(first.atStartOfDay(zone).toInstant().toEpochMilli(),
+                first.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli())
+        }
+        flow.collectAsStateWithLifecycle(initialValue = emptyList()).value
+    }
+}
+
+internal data class TimelineItem(val bill: PreviewTransaction? = null, val transfer: AssetTransferEntity? = null,
+                                val saving: SavingEntry? = null) {
+    val key: Any get() = bill?.id ?: saving?.let { "saving_${it.id}" } ?: "transfer_" + requireNotNull(transfer).id
+    val time get() = bill?.occurredAtEpochMs ?: transfer?.occurredAtEpochMs ?: saving?.atMs ?: 0L
 }
 internal data class TimelineDay(val group: PreviewDayGroup, val rows: List<TimelineItem>)
 
-internal fun timeline(groups: List<PreviewDayGroup>, transfers: List<AssetTransferEntity>, zone: ZoneId): List<TimelineDay> {
+internal fun timeline(groups: List<PreviewDayGroup>, transfers: List<AssetTransferEntity>, zone: ZoneId, savings: List<SavingEntry> = emptyList()): List<TimelineDay> {
     fun bills(day: PreviewDayGroup) = day.items.map { TimelineItem(bill = it) }
-    if (transfers.isEmpty()) return groups.map { TimelineDay(it, bills(it)) }
+    if (transfers.isEmpty() && savings.isEmpty()) return groups.map { TimelineDay(it, bills(it)) }
     val days = groups.associateBy { it.dateKey }.toMutableMap()
-    val byDate = transfers.groupBy { Instant.ofEpochMilli(it.occurredAtEpochMs).atZone(zone).toLocalDate() }
+    val byDate = (transfers.map { TimelineItem(transfer = it) } + savings.map { TimelineItem(saving = it) })
+        .groupBy { Instant.ofEpochMilli(it.time).atZone(zone).toLocalDate() }
     byDate.keys.forEach { date ->
         days.getOrPut(date.toString()) {
             PreviewDayGroup("${date.monthValue}月${date.dayOfMonth}日", LedgerDataMapper.formatWeekdayCn(date.dayOfWeek),
@@ -86,7 +106,7 @@ internal fun timeline(groups: List<PreviewDayGroup>, transfers: List<AssetTransf
     }
     val moves = byDate.mapKeys { it.key.toString() }
     return days.values.sortedByDescending { it.dateKey }.map { day ->
-        val items = bills(day) + moves[day.dateKey].orEmpty().map { TimelineItem(transfer = it) }
+        val items = bills(day) + moves[day.dateKey].orEmpty()
         TimelineDay(day, items.sortedByDescending { it.time })
     }
 }
@@ -122,6 +142,7 @@ internal fun TransferRoute(from: String, to: String, fontSize: TextUnit = 14.sp,
 @Composable
 internal fun TransferTimelineRow(item: AssetTransferEntity, portfolio: AssetPortfolioSnapshot,
     edit: ((AssetTransferEntity) -> Unit)? = null, requestRemoval: (AssetTransferEntity) -> Unit) {
+    val jar = portfolio.accounts.firstOrNull { it.account.id == item.toAssetId }?.account?.takeIf { it.pocket != null }
     val editable = item.canEditAmount && edit != null
     fun name(id: Long) = portfolio.accounts.firstOrNull { it.account.id == id }?.account?.name ?: "已归档账户"
     val at = Instant.ofEpochMilli(item.occurredAtEpochMs).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
@@ -132,10 +153,12 @@ internal fun TransferTimelineRow(item: AssetTransferEntity, portfolio: AssetPort
     ) else Modifier
     Row(Modifier.fillMaxWidth().then(action).padding(horizontal = Workspace.RowInset, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        TransferMarks(item, portfolio, Workspace.RowIcon)
+        if (jar != null) JarLogo(jar, Workspace.RowIcon) else TransferMarks(item, portfolio, Workspace.RowIcon)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            TransferRoute(name(item.fromAssetId), name(item.toAssetId))
-            val subtitle = listOfNotNull(kind, at, if (item.feeMinor > 0) "手续费 " + portfolio.show(item.feeMinor) else null,
+            if (jar != null) Text("存入 · ${jar.name}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                color = Colors.InkPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            else TransferRoute(name(item.fromAssetId), name(item.toAssetId))
+            val subtitle = listOfNotNull(if (jar != null) name(item.fromAssetId) else kind, at, if (item.feeMinor > 0) "手续费 " + portfolio.show(item.feeMinor) else null,
                 item.note.takeIf { it.isNotBlank() }).joinToString(" · ")
             Text(subtitle, fontSize = 12.sp, color = Colors.InkSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }

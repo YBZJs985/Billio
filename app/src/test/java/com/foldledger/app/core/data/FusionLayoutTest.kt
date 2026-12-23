@@ -46,6 +46,17 @@ class FusionLayoutTest {
         assertEquals(result, FusionLayout.decode(result.order.joinToString(",") { it.key }, "cost", "plans", result.accent.name))
     }
 
+    @Test fun savingsJoinsOldLayoutsOnceAndCanBePinnedOrHidden() {
+        val old = FusionLayout.defaultOrder.filterNot { it == FeatureCard.SAVINGS }.reversed()
+        val layout = FusionLayout.decode(old.joinToString(",") { it.key }, "cost", "annual", null)
+        assertEquals(old + FeatureCard.SAVINGS, layout.order)
+        assertEquals(FeatureCard.SAVINGS, FeatureCard.fromKey("savings"))
+        assertTrue(FeatureCard.SAVINGS in layout.homeCards(true))
+        val pinned = layout.pin(FeatureCard.SAVINGS)
+        assertEquals(FeatureCard.SAVINGS, pinned.pinned)
+        assertFalse(FeatureCard.SAVINGS in pinned.toggle(FeatureCard.SAVINGS).homeCards(false))
+    }
+
     @Test fun pinHideReorderAndEmptyRecovery() {
         val first = FusionLayout().pin(FeatureCard.FORECAST)
         assertEquals(first, first.move(FeatureCard.FORECAST, -1))

@@ -35,6 +35,7 @@ interface UserPreferencesStore {
     suspend fun saveBudget(budget: MonthlyBudget) = Unit
     val runwaySettings: Flow<RunwaySettings> get() = flowOf(RunwaySettings())
     val activeLedgerId: Flow<Long> get() = flowOf(0L)
+    val claimEntryEnabled: Flow<Boolean> get() = flowOf(false)
     val starterAssetsSeeded: Flow<Boolean> get() = flowOf(false)
     val netWorthHero: Flow<Boolean> get() = flowOf(false)
     val heroBarsExpanded: Flow<Boolean> get() = flowOf(true)
@@ -70,6 +71,7 @@ class PreferencesRepository(private val context: Context) : UserPreferencesStore
         val NAV_RAIL_SIDE = stringPreferencesKey("nav_rail_side")
         val LIVING_COST_INCLUDE_ONE_OFF = booleanPreferencesKey("living_cost_include_one_off")
         val ACTIVE_LEDGER_ID = longPreferencesKey("active_ledger_book_id")
+        val CLAIM_ENTRY = booleanPreferencesKey("claim_entry_enabled")
         val STARTER_ASSETS_SEEDED = booleanPreferencesKey("starter_assets_seeded")
         val ALLOW_NET_WORTH_HERO = booleanPreferencesKey("home_allow_net_worth_hero")
         val NET_WORTH_HERO = booleanPreferencesKey("home_net_worth_hero")
@@ -198,6 +200,12 @@ class PreferencesRepository(private val context: Context) : UserPreferencesStore
         context.settingsDataStore.edit {
             if (it[Keys.ALLOW_NET_WORTH_HERO] != false) it[Keys.NET_WORTH_HERO] = it[Keys.NET_WORTH_HERO] != true
         }
+    }
+
+    override val claimEntryEnabled = safeDataFlow.map { it[Keys.CLAIM_ENTRY] == true }.distinctUntilChanged()
+
+    suspend fun setClaimEntryEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.CLAIM_ENTRY] = enabled }
     }
 
     override val heroBarsExpanded: Flow<Boolean> = safeDataFlow.map { prefs ->

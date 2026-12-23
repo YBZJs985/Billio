@@ -64,7 +64,7 @@ internal class ScheduledTransactionScheduler(
         ensureChannel()
         scope.launch {
             merge(database.scheduledTransactionDao().observeRules(), database.assetAccountDao().observeActiveAccounts(),
-                database.invalidationTracker.createFlow("transactions", "transaction_assets", "asset_transfers", emitInitialState = false)).collect {
+                database.invalidationTracker.createFlow("transactions", "transaction_assets", "asset_transfers", "saving_entries", emitInitialState = false)).collect {
                 refreshAndSchedule()
             }
         }
@@ -172,7 +172,7 @@ internal class ScheduledTransactionScheduler(
         )
     }
 
-    private fun canNotify(): Boolean =
+    internal fun canNotify(): Boolean =
         (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             == PackageManager.PERMISSION_GRANTED) &&
             notifications.areNotificationsEnabled() &&

@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.runway
+import com.foldledger.app.ui.assets.activeJars
 import androidx.compose.ui.graphics.Color
 import com.foldledger.app.ui.designpreview.SplitAmountText
 import androidx.compose.ui.text.TextStyle
@@ -204,7 +205,7 @@ private fun tileText(app: AppContainer, overview: InsightOverviewData?, card: Fe
 }
 
 internal fun featureTone(card: FeatureCard) = when (card) {
-    FeatureCard.ASSETS, FeatureCard.BUDGET -> Colors.TintGoldInk
+    FeatureCard.ASSETS, FeatureCard.SAVINGS, FeatureCard.BUDGET -> Colors.TintGoldInk
     FeatureCard.RUNWAY -> Feature.Runway
     FeatureCard.SUBSCRIPTIONS -> Feature.Subscription
     FeatureCard.COST -> Feature.Historical
@@ -218,7 +219,7 @@ internal fun featureTone(card: FeatureCard) = when (card) {
 
 internal fun featureCardGlyph(card: FeatureCard): BillioFeatureGlyph = when (card) {
     FeatureCard.BUDGET -> BillioFeatureGlyph.BUDGET
-    FeatureCard.ASSETS -> BillioFeatureGlyph.ASSET_ACCOUNTS
+    FeatureCard.ASSETS, FeatureCard.SAVINGS -> BillioFeatureGlyph.ASSET_ACCOUNTS
     FeatureCard.RUNWAY -> BillioFeatureGlyph.RUNWAY
     FeatureCard.SUBSCRIPTIONS, FeatureCard.PLANS -> BillioFeatureGlyph.SUBSCRIPTIONS
     FeatureCard.COST -> BillioFeatureGlyph.LIVING_COST
@@ -233,6 +234,10 @@ internal fun featureCardGlyph(card: FeatureCard): BillioFeatureGlyph = when (car
 
 @Composable
 internal fun FeatureGlyph(card: FeatureCard, badge: Dp = 24.dp, monochrome: Boolean = false) {
+    if (card == FeatureCard.SAVINGS) {
+        CategoryIconView("savings", CategoryIconSlot.COMPACT_CONTEXT, iconSizeOverride = badge)
+        return
+    }
     BillioFeatureIcon(
         glyph = featureCardGlyph(card),
         size = badge,
@@ -265,6 +270,11 @@ internal fun BillioFeatureCarousel(selected: FeatureCard, forecastModel: Forecas
     val density = LocalDensity.current
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnTick by rememberUpdatedState(onTick)
+    var jarId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var jarOpen by rememberSaveable { mutableStateOf(false) }
+    val jars = com.foldledger.app.ui.assets.LocalAssets.current?.data?.activeJars().orEmpty()
+    val jarIndex = jars.indexOfFirst { it.account.id == jarId }.coerceAtLeast(0)
+    if (jarOpen) com.foldledger.app.ui.assets.SavingsCard(jars.getOrNull(jarIndex)?.account?.id) { jarOpen = false }
     var budgetOpen by rememberSaveable { mutableStateOf(false) }
     if (budgetOpen) {
         val calendar by runwayModel.calendar.collectAsStateWithLifecycle()
@@ -402,12 +412,22 @@ internal fun BillioFeatureCarousel(selected: FeatureCard, forecastModel: Forecas
                         onLongClickLabel = "选择首页功能", onLongClick = { if (!dragging) picker = true },
                         onClick = {
                             if (!dragging && abs(position - slot) < .10f) {
-                                if (card == FeatureCard.BUDGET) budgetOpen = true else currentOnOpen(card)
+                                when (card) {
+                                    FeatureCard.BUDGET -> budgetOpen = true
+                                    FeatureCard.SAVINGS -> jarOpen = true
+                                    else -> currentOnOpen(card)
+                                }
                             }
                         }
                     ).testTag("feature_${card.key}") else Modifier.clearAndSetSemantics {})
                     .then(if (card == FeatureCard.ASSETS) Modifier.padding(start = 4.dp, end = 49.dp)
                         else Modifier.padding(start = 4.dp, end = 49.dp, top = 9.dp, bottom = 8.dp))) tile@{
+                    if (card == FeatureCard.SAVINGS) {
+                        com.foldledger.app.ui.assets.HomeJarTile(jars, jarIndex, if (active && !shifting && jars.size > 1) ({
+                            jarId = jars[(jarIndex + 1) % jars.size].account.id
+                        }) else null)
+                        return@tile
+                    }
                     if (card == FeatureCard.ASSETS) {
                         com.foldledger.app.ui.assets.AssetSummary(runwayModel.calendar.collectAsStateWithLifecycle().value.first,
                             compact = true, manage = { currentOnOpen(card) })
@@ -561,7 +581,7 @@ internal fun BillioFeatureCarousel(selected: FeatureCard, forecastModel: Forecas
                             FeatureCard.PRICE -> content.support
                             FeatureCard.LIFECYCLE -> lifecycle?.confirmedActive?.size?.let { "$it 件" }.orEmpty()
                             FeatureCard.RUNWAY -> data?.settings?.mode?.label.orEmpty()
-                            FeatureCard.ASSETS, FeatureCard.MONEY_FLOW, FeatureCard.BUDGET -> content.support
+                            FeatureCard.ASSETS, FeatureCard.SAVINGS, FeatureCard.MONEY_FLOW, FeatureCard.BUDGET -> content.support
                         }
                         if (context.isNotBlank()) Text(context, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             fontSize = 11.sp, color = RedesignTokens.InkSecondary)

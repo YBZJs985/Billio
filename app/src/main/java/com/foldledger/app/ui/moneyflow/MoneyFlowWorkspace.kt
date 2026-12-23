@@ -202,14 +202,9 @@ internal fun MoneyFlowWorkspace(
         }
     }
 
-    val openQuickSettleForContact: (MoneyFlowContactSummary) -> Unit = { c ->
-        val defaultDir = when {
-            c.lentOutRemainingMinor > 0L -> MoneyFlowItemKind.LENT_OUT
-            c.receivableRemainingMinor > 0L -> MoneyFlowItemKind.RECEIVABLE
-            else -> MoneyFlowItemKind.BORROWED_IN
-        }
-        val defaultEvent = if (defaultDir == MoneyFlowItemKind.RECEIVABLE) SettlementEventType.RECEIPT else SettlementEventType.REPAYMENT
-        settleSession = SettleSession(contactId = c.contact.id, direction = defaultDir, eventType = defaultEvent)
+    val openQuickSettleForContact: (MoneyFlowContactSummary, MoneyFlowItemKind) -> Unit = { contact, direction ->
+        val event = if (direction == MoneyFlowItemKind.RECEIVABLE) SettlementEventType.RECEIPT else SettlementEventType.REPAYMENT
+        settleSession = SettleSession(contactId = contact.contact.id, direction = direction, eventType = event)
     }
 
     val buildDetailCallbacks: (MoneyFlowContactSummary) -> ContactDetailCallbacks = { c ->
@@ -407,7 +402,7 @@ internal fun MoneyFlowWorkspace(
                                 today = effectiveSnapshot.today,
                                 imageStore = imageStore,
                                 onClick = { viewModel.selectContact(summary.contact.id) },
-                                onQuickSettle = { openQuickSettleForContact(summary) },
+                                onQuickSettle = { openQuickSettleForContact(summary, it) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -424,7 +419,7 @@ internal fun MoneyFlowWorkspace(
                         today = effectiveSnapshot.today,
                         imageStore = imageStore,
                         onClick = { viewModel.selectContact(summary.contact.id) },
-                        onQuickSettle = { openQuickSettleForContact(summary) }
+                        onQuickSettle = { openQuickSettleForContact(summary, it) }
                     )
                 }
             }

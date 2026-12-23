@@ -23,14 +23,14 @@ internal fun assetIntent(text: String, accounts: List<AssetAccountEntity>): Inte
     if ("免息" in input) return AssetTool(INTEREST, text)
     val known = matchingAccounts(accounts, input)
     val pockets = namedPockets(accounts, input)
-    if (pockets.isNotEmpty() || Regex("荷包|攒钱罐").containsMatchIn(input)) {
+    if (pockets.isNotEmpty() || Regex("荷包|攒钱罐|存钱罐").containsMatchIn(input)) {
         if (Regex("进度|攒了多少|够不够|够交|够付|够吗|够了|还差|余额|多少钱|多少了").containsMatchIn(input))
             return AssetTool(NET_WORTH, text)
         if (Regex("交了|缴了|付了|支付了?|还了|核销|扣了|支取").containsMatchIn(input)) {
             val amount = Regex("""\d+(?:\.\d+)?""").findAll(input).singleOrNull()?.value?.let(Amounts::parse)
             if (pockets.size != 1 || amount == null || amount !in 1..99999999999L ||
                 Regex("不|未|没|别|能否|可否|吗|多少|准备|打算|昨|明天|上周|下周|失败|取消|如果|计划|提醒|预|假如|[?？万千百亿]|退款|撤销|上月|下月|明年|想要|将要|模拟|可能|是否|应该|美元|港元|查询|打算|等会|怎么|如何|可以|预付").containsMatchIn(input))
-                throw Clarify("请明确今天已付款的荷包和实际金额。")
+                throw Clarify("请明确今天已付款的存钱罐和实际金额。")
             return AssetTool(POCKET_PAY, text, amount)
         }
     }
@@ -62,19 +62,19 @@ internal suspend fun AssetAccountRepository.assetResult(intent: AssetTool, today
             return ResultCard("${card.name} 今日免息 ${period.days} 天\n${period.statement} 出账 · ${period.due} 还款", "query")
         }
         POCKET_PAY -> {
-            val account = pocket ?: throw Clarify("请明确唯一的专款荷包。")
+            val account = pocket ?: throw Clarify("请明确唯一的存钱罐。")
             val rule = requireNotNull(account.pocket)
             val primary = rule.payoutCategoryId ?: throw Clarify("请先设置支取分类。")
             val amount = requireNotNull(intent.cents)
             val date = rule.nextPayout?.let(LocalDate::ofEpochDay)
             if (date != null && date > today && rule.payoutCycle == PayoutCycle.MONTHLY &&
                 java.time.YearMonth.from(date) > java.time.YearMonth.from(today) && date > today.plusDays(7))
-                throw Clarify("本月没有待核销款项，请在荷包详情核对下期日期。")
+                throw Clarify("本月没有待核销款项，请在存钱罐详情核对下期日期。")
             try {
                 pockets.pay(account.id, rule.nextPayout, amount, primary, rule.payoutSubCategoryId,
                     rule.payoutCountInBudget, request = key)
             } catch (e: IllegalArgumentException) {
-                throw Clarify(e.message ?: "请核对荷包余额与分类。")
+                throw Clarify(e.message ?: "请核对存钱罐余额与分类。")
             }
             return ResultCard("专款支出 · ${account.name}  ${display(amount)}", "payout", amount = amount)
         }

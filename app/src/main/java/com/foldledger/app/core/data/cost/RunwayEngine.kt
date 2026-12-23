@@ -11,7 +11,7 @@ internal enum class FeatureCard(val label: String, val key: String) {
     FORECAST("消费预测", "forecast"), LIFECYCLE("值不值", "lifecycle"),
     TIME("消费时间", "time"), PRICE("价格追踪", "price"), REFUNDS("退款记录", "refunds"),
     ANNUAL("年度报告", "annual"), PLANS("订阅管理", "plans"), MONEY_FLOW("款项往来", "money_flow"),
-    BUDGET("每月预算", "budget"), ASSETS("净资产", "assets");
+    BUDGET("每月预算", "budget"), ASSETS("净资产", "assets"), SAVINGS("存钱罐", "savings");
     companion object {
         fun fromKey(key: String?) = when (key?.trim()) {
             "subscriptions", "SUBSCRIPTIONS", "RADAR" -> PLANS

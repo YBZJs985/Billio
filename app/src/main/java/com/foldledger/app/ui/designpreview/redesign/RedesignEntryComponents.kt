@@ -87,17 +87,30 @@ fun RedesignTypeSegmentedPill(
     modifier: Modifier = Modifier,
     liquid: Boolean = false,
     transfer: Boolean = false,
-    onTransfer: (() -> Unit)? = null
+    onTransfer: (() -> Unit)? = null,
+    claim: Boolean = false,
+    onClaim: (() -> Unit)? = null
 ) {
-    val labels = if (onTransfer != null) listOf("支出", "收入", "转账") else listOf("支出", "收入")
-    val selected = if (transfer && onTransfer != null) 2 else if (selectedType == TransactionType.EXPENSE) 0 else 1
+    val labels = buildList {
+        add("支出")
+        add("收入")
+        if (onTransfer != null) add("转账")
+        if (onClaim != null) add("报销")
+    }
+    val selected = when {
+        transfer && onTransfer != null -> 2
+        claim && onClaim != null -> labels.lastIndex
+        selectedType == TransactionType.EXPENSE -> 0
+        else -> 1
+    }
     val select: (Int) -> Unit = { index ->
         if (index != selected) {
-            if (index == 2) onTransfer?.invoke()
+            if (index == labels.lastIndex && onClaim != null) onClaim()
+            else if (index == 2) onTransfer?.invoke()
             else onSelectType(if (index == 0) TransactionType.EXPENSE else TransactionType.INCOME)
         }
     }
-    val sized = modifier.width(if (onTransfer != null) 174.dp else 112.dp)
+    val sized = modifier.width(when (labels.size) { 4 -> 232.dp; 3 -> 174.dp; else -> 112.dp })
     if (liquid && liquidPreview) {
         LiquidGlassSegmentedControl(options = labels, selectedIndex = selected, onSelect = select, modifier = sized, height = 36.dp)
     } else {

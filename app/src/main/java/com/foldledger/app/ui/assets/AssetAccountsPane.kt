@@ -138,37 +138,43 @@ internal fun rememberTransferEditor(
     var editing by remember { mutableStateOf<com.foldledger.app.core.database.entity.AssetTransferEntity?>(null) }
     val scope = rememberCoroutineScope()
     editing?.let { row ->
+        val deposit = portfolio.accounts.any { it.account.id == row.toAssetId && it.account.pocket != null }
+        var memo by rememberSaveable(row.id) { mutableStateOf(row.note) }
         var amount by rememberSaveable(row.id) { mutableStateOf(MoneyFormatter.formatEdit(row.amountMinor)) }
         var saving by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         val parsed = MoneyFormatter.parseYuanToMinorOrNull(amount)
         fun name(id: Long) = portfolio.accounts.find { it.account.id == id }?.account?.name ?: "已归档账户"
-        FoldLedgerBottomSheet(title = "编辑转账", onDismiss = { if (!saving) editing = null },
+        FoldLedgerBottomSheet(title = if (deposit) "编辑存入" else "编辑转账", onDismiss = { if (!saving) editing = null },
             open = true, size = OverlaySize.FORM, footerContent = {
                 FoldLedgerPrimaryButton("保存修改", {
                     if (!saving && parsed != null) {
                         saving = true
                         scope.launch {
                             try {
-                                repository.editTransferAmount(row, parsed)
+                                repository.editTransferAmount(row, parsed, memo)
                                 editing = null
-                                onNotice("已修改转账金额")
+                                onNotice(if (deposit) "已修改存入记录" else "已修改转账金额")
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) { error = (e as? IllegalArgumentException)?.message ?: "无法保存，请核对金额" }
                             finally { saving = false }
                         }
                     }
-                }, Modifier.fillMaxWidth(), enabled = !saving && parsed != null && parsed > 0 && parsed != row.amountMinor)
+                }, Modifier.fillMaxWidth(), enabled = !saving && parsed != null && parsed > 0 && (parsed != row.amountMinor || memo != row.note))
             }) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TransferMarks(row, portfolio, 32.dp)
                 TransferRoute(name(row.fromAssetId), name(row.toAssetId))
             }
-            BillioFormFieldRow("转账金额", amount, { if (!saving) { amount = it; error = null } },
+            BillioFormFieldRow(if (deposit) "存入金额" else "转账金额", amount, { if (!saving) { amount = it; error = null } },
                 placeholder = "0.00", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            if (deposit) {
+                BillioFormFieldRow("备注", memo, { memo = it.take(200) }, placeholder = "选填")
+                FoldLedgerBody("只改这笔，两边账户余额同步调整，后续计划不变。", secondary = true)
+            }
             if (row.feeMinor > 0) FoldLedgerBody("手续费 ${portfolio.show(row.feeMinor)} 保持不变", secondary = true)
             error?.let { FoldLedgerBody(it) }
-            FoldLedgerTextAction("删除转账", { editing = null; remove(row) }, enabled = !saving, danger = true)
+            FoldLedgerTextAction(if (deposit) "删除这笔存入" else "删除转账", { editing = null; remove(row) }, enabled = !saving, danger = true)
         }
     }
     return { if (it.canEditAmount) editing = it else remove(it) }
@@ -317,7 +323,7 @@ internal fun AssetAccountsPane(
                 if (portfolio.prefs.includeClaims) Text("应收 ${portfolio.show(portfolio.claims)}   应付 ${portfolio.show(portfolio.payables)}",color=Colors.WarmInk)
             }
         }
-        listOf(AccountGroup.CREDIT to "信用账户",AccountGroup.FUND to "资金账户",AccountGroup.SAVINGS_POCKET to "专款荷包",AccountGroup.PREPAID to "储值账户").forEach { (group, label) ->
+        listOf(AccountGroup.CREDIT to "信用账户",AccountGroup.FUND to "资金账户",AccountGroup.SAVINGS_POCKET to "存钱罐",AccountGroup.PREPAID to "储值账户").forEach { (group, label) ->
             val rows = portfolio.accounts.filter { it.account.accountGroup == group }
             if (rows.isNotEmpty()) key(group) {
                 var expanded by rememberSaveable { mutableStateOf(true) }
@@ -424,7 +430,7 @@ internal fun AssetAccountsPane(
             open = open,
             onDismiss = { editorOpen = false },
             funds = portfolio.accounts.map { it.account }.filter { it.accountGroup == AccountGroup.FUND },
-            onSave = save@{ value, photo ->
+            onSave = save@{ value, photo, balanceEdit ->
                 if (saving) return@save
                 saving = true
                 scope.launch {
@@ -433,7 +439,7 @@ internal fun AssetAccountsPane(
                             if (photo != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 requireNotNull(icons).restore(requireNotNull(value.brandIconKey), photo)
                             }
-                            repository.saveAccount(value)
+                            repository.saveAccount(value, balanceEdit)
                         }
                         onNotice("已保存「${value.name}」")
                         editorOpen = false
@@ -473,9 +479,9 @@ internal fun AssetAccountsPane(
 
     FoldLedgerRetainedOverlay(deleteTarget) { target, open ->
         FoldLedgerDangerDialog(
-            title = "删除账户「${target.account.name}」？",
-            message = "删除后历史账单仍完整保留，仅解除与该账户的关联。",
-            confirmText = "删除账户",
+            title = if (target.account.pocket != null) "删除存钱罐「${target.account.name}」？" else "删除账户「${target.account.name}」？",
+            message = if (target.account.pocket != null) jarDeleteMessage(target, portfolio) else "删除后历史账单仍完整保留，仅解除与该账户的关联。",
+            confirmText = if (target.account.pocket != null) "删除存钱罐" else "删除账户",
             onConfirm = {
                 val id = target.account.id
                 deleteAccountId = null
@@ -521,7 +527,7 @@ private fun AssetAccountDetailSheet(
         open = open,
         size = OverlaySize.FORM,
         footerContent = {
-            BillioStickyFooter {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FoldLedgerSecondaryButton("编辑", onEdit)
                 FoldLedgerPrimaryButton(
                     text = if (calibrating) "保存余额" else "校准余额",
@@ -546,7 +552,7 @@ private fun AssetAccountDetailSheet(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AccountLogo(acc, 32.dp)
+            if (acc.pocket != null) JarLogo(acc, 32.dp) else AccountLogo(acc, 32.dp)
             Column(Modifier.weight(1f)) {
                 Text(if (overview.isCreditCard) "当前待还" else "当前余额", fontSize = 12.sp, color = Colors.WarmMutedInk)
                 if (portfolio.prefs.hidden) Text("****", color=Colors.WarmInk) else FoldLedgerAmount(
@@ -577,6 +583,7 @@ private fun AssetAccountDetailSheet(
         }
         Text("累计支出 ${portfolio.show(overview.expenseMinor)}  ·  收入 ${portfolio.show(overview.incomeMinor)}", color=Colors.WarmSecondaryInk, fontSize=13.sp)
         com.foldledger.app.ui.reimbursement.BatchHistory(portfolio::show, acc.id)
+        if (acc.pocket != null) JarHistory(repository, portfolio, acc.id)
         AccountHistory(repository, portfolio, acc.id, onRemoveTransfer)
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -585,14 +592,14 @@ private fun AssetAccountDetailSheet(
             } else if (acc.isDefault) {
                 FoldLedgerStatusPill("当前默认账户", FoldLedgerTint.GOLD)
             }
-            FoldLedgerTextAction("删除账户", onDelete, danger = true)
+            FoldLedgerTextAction(if (acc.pocket != null) "删除存钱罐" else "删除账户", onDelete, danger = true)
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AssetTransferSheet(
+internal fun AssetTransferSheet(
     accounts: List<AssetAccountEntity>,
     target: AssetAccountOverview?,
     open: Boolean,
@@ -797,7 +804,7 @@ internal fun AccountDayGrid(selected: Int?, onPick: (Int?) -> Unit) {
 @Composable
 private fun AssetAccountEditorSheet(
     editing: AssetAccountOverview?, repository: AssetAccountRepository, open: Boolean, onDismiss: () -> Unit,
-    funds: List<AssetAccountEntity>, onSave: (AssetAccountEntity, ByteArray?) -> Unit
+    funds: List<AssetAccountEntity>, onSave: (AssetAccountEntity, ByteArray?, JarBalanceEdit?) -> Unit
 ) {
     val old = editing?.account
     var group by rememberSaveable { mutableStateOf(old?.accountGroup ?: AccountGroup.FUND) }
@@ -820,10 +827,10 @@ private fun AssetAccountEditorSheet(
     var mode by rememberSaveable { mutableStateOf(old?.autoRepayMode ?: AutoRepayMode.REMINDER_ONLY) }
     var fixed by rememberSaveable { mutableStateOf(old?.autoRepayFixedAmountMinor?.let(MoneyFormatter::formatEdit).orEmpty()) }
     var days by rememberSaveable { mutableStateOf(old?.remindDaysBefore ?: 3) }
-    val groups = mapOf("资金账户" to AccountGroup.FUND,"信用账户" to AccountGroup.CREDIT,"储值账户" to AccountGroup.PREPAID, "专款荷包" to AccountGroup.SAVINGS_POCKET)
+    val groups = mapOf("资金账户" to AccountGroup.FUND,"信用账户" to AccountGroup.CREDIT,"储值账户" to AccountGroup.PREPAID, "存钱罐" to AccountGroup.SAVINGS_POCKET)
     if (group == AccountGroup.SAVINGS_POCKET) {
-        PocketEditor(old, funds.filter { it.includeInNetWorth }, repository, open, onDismiss,
-            { group = AccountGroup.FUND }, { onSave(it, null) })
+        PocketEditor(editing, funds.filter { it.includeInNetWorth }, repository, open, onDismiss,
+            { group = AccountGroup.FUND }, { value, edit -> onSave(value, null, edit) })
         return
     }
     val credit = group == AccountGroup.CREDIT
@@ -855,7 +862,7 @@ private fun AssetAccountEditorSheet(
                     creditLimitMinor=creditLimit.takeIf { credit },billingDay=statement.takeIf { credit },repaymentDay=due.takeIf { credit },
                     installmentRemainingMinor=if (credit) principal ?: 0 else 0,
                     autoRepayEnabled=credit && enabled,autoRepayMode=mode,autoRepaySourceAccountId=source.takeIf { credit },
-                    autoRepayFixedAmountMinor=amount.takeIf { credit && mode == AutoRepayMode.FIXED_AMOUNT },remindDaysBefore=days), pendingPhoto)
+                    autoRepayFixedAmountMinor=amount.takeIf { credit && mode == AutoRepayMode.FIXED_AMOUNT },remindDaysBefore=days), pendingPhoto, null)
             },Modifier.weight(1f),enabled=valid)
         }
     }) {

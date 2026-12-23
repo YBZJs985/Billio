@@ -77,6 +77,12 @@ import com.foldledger.app.ui.designpreview.redesign.CategoryIconView
 import com.foldledger.app.ui.designpreview.redesign.RedesignTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import com.foldledger.app.core.data.autoaccounting.PaymentClaim
+import com.foldledger.app.core.model.TransactionType
+import com.foldledger.app.ui.reimbursement.Pill
+import com.foldledger.app.ui.reimbursement.Strip
+import com.foldledger.app.ui.reimbursement.Label
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -286,6 +292,26 @@ internal fun PaymentConfirmation(
     val validPrimary = categories.firstOrNull { it.id == primary && it.parentId == null }
     val validChild = categories.firstOrNull { it.id == child && it.parentId == validPrimary?.id && validPrimary != null }
     val pickScroll = rememberScrollState()
+    val app = (view.context.applicationContext as? com.foldledger.app.FoldLedgerApplication)?.appContainer
+    val optedIn = record.detectedType == TransactionType.EXPENSE && app != null &&
+        app.preferencesRepository.claimEntryEnabled.collectAsStateWithLifecycle(false).value
+    val choices = if (optedIn && app != null) remember(app) { app.claims.entryOptions() }
+        .collectAsStateWithLifecycle<com.foldledger.app.core.reimbursement.ClaimSnapshot?>(null).value
+        ?.takeIf { it.data.prefs.enabled } else null
+    var claiming by rememberSaveable(record.id) { mutableStateOf(false) }
+    var projectId by rememberSaveable(record.id) { mutableStateOf<Long?>(null) }
+    var kindId by rememberSaveable(record.id) { mutableStateOf<Long?>(null) }
+    var newProject by rememberSaveable(record.id) { mutableStateOf(false) }
+    var projectName by rememberSaveable(record.id) { mutableStateOf("") }
+    val claimKind = choices?.data?.categories?.find { it.id == kindId }
+    val claimReady = !claiming || (choices != null && claimKind != null &&
+        (if (newProject) projectName.isNotBlank() else projectId == null || choices.active.any { it.id == projectId }))
+    val payment = if (!claiming) draft else {
+        val parents = categories.filter { it.parentId == null && !it.isArchived && it.type == TransactionType.EXPENSE }
+        val category = parents.find { it.name == claimKind?.name } ?: validPrimary ?:
+            parents.find { it.name in listOf("其他", "其它", "其他支出") } ?: parents.firstOrNull()
+        draft.copy(primaryId = category?.id, childId = validChild?.id?.takeIf { category?.id == primary })
+    }
 
     val draftWrites = remember { Mutex() }
     LaunchedEffect(draft, busy, categories.isEmpty()) {
@@ -304,6 +330,9 @@ internal fun PaymentConfirmation(
             failure = "请输入大于 0 的正确金额"
             return
         }
+        if (confirm == true && !claimReady) return
+        val claim = if (confirm == true && claiming) PaymentClaim(projectId.takeUnless { newProject },
+            projectName.trim().takeIf { newProject }, requireNotNull(claimKind).id) else null
         busy = true
         focus.clearFocus()
         val action = when (confirm) {
@@ -315,7 +344,12 @@ internal fun PaymentConfirmation(
         scope.launch {
             try {
                 val done = test || draftWrites.withLock { when (confirm) {
-                    true -> repository.confirm(record.id, draft, asNew = review)
+                    true -> {
+                        if (claim != null) require(app?.preferencesRepository?.claimEntryEnabled?.first() == true) {
+                            "请先在洞察里开启报销"
+                        }
+                        repository.confirm(record.id, payment, asNew = review, claim = claim)
+                    }
                     false -> repository.ignore(record.id)
                     null -> { repository.save(record.id, draft); true }
                 } }
@@ -332,7 +366,7 @@ internal fun PaymentConfirmation(
                 throw cancelled
             } catch (error: Exception) {
                 diagnostics.error(trace, "$action 确认窗", error)
-                failure = "暂时无法保存，请重试"
+                failure = if (claim != null && error is IllegalArgumentException) error.message ?: "请检查项目和分类" else "暂时无法保存，请重试"
             } finally {
                 busy = false
             }
@@ -363,7 +397,7 @@ internal fun PaymentConfirmation(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Image(painterResource(R.drawable.ic_app_logo), contentDescription = null, Modifier.size(25.dp))
             val direction = if (record.detectedType == com.foldledger.app.core.model.TransactionType.INCOME) "收入" else "支出"
-            Text(if (test) "确认支出 · 测试" else if (review) "疑似重复$direction" else "确认$direction", color = RedesignTokens.InkPrimary,
+            Text(if (test) "确认支出 · 测试" else if (review) "疑似重复$direction" else if (claiming) "确认报销" else "确认$direction", color = RedesignTokens.InkPrimary,
                 fontWeight = FontWeight.Bold, fontSize = 17.sp)
             Spacer(Modifier.weight(1f))
             FoldLedgerIconAction(Icons.Rounded.Close, "关闭确认窗", { finish(null) }, circular = true)
@@ -396,7 +430,28 @@ internal fun PaymentConfirmation(
                         Text("暂未读取上一笔，请关闭后重试", color = RedesignTokens.InkSecondary, fontSize = 13.sp)
                     }
                 }
-                if (!compactIme) {
+                if (claiming && choices != null) {
+                    HorizontalDivider(color = FoldLedgerColors.WarmLine)
+                    Label("报销项目", bold = true)
+                    Strip {
+                        Pill("＋ 新建", newProject) { newProject = !newProject; failure = null }
+                        Pill("无项目", !newProject && projectId == null) { newProject = false; projectId = null; failure = null }
+                        choices.active.sortedBy { it.id != projectId }.forEach { project ->
+                            Pill(project.name, !newProject && projectId == project.id) {
+                                newProject = false; projectId = project.id; failure = null
+                            }
+                        }
+                    }
+                    if (newProject) PaymentTextInput(projectName, { projectName = it.take(48); failure = null },
+                        "项目名称", "填写新项目名称", Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                            .background(RedesignTokens.SoftRecessedBg, FoldLedgerWorkspaceTokens.InsetShape).padding(10.dp))
+                    Label("报销类别", bold = true)
+                    ClaimCategories(choices.data.categories, kindId) { kindId = it; failure = null }
+                    if (claimKind == null || (!newProject && projectId != null && !claimReady))
+                        Label("项目或类别已变更，请重新选择")
+                } else if (claiming) {
+                    Label("请检查报销开关，或切回支出")
+                } else if (!compactIme) {
                     val isRecommended = initial.primaryId != null && initial.primaryId == primary && initial.childId == child
                     HorizontalDivider(color = FoldLedgerColors.WarmLine, thickness = FoldLedgerWorkspaceTokens.DividerThickness)
                     if (isRecommended) Text("智能推荐", fontSize = 11.5.sp, color = RedesignTokens.InkSecondary)
@@ -441,11 +496,33 @@ internal fun PaymentConfirmation(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(actionGap), modifier = Modifier.fillMaxWidth()) {
-            if (wide && !review) Spacer(Modifier.width(152.dp))
+            if (wide && !review && choices == null && !claiming) Spacer(Modifier.width(152.dp))
             FoldLedgerTextAction(if (review) "同一笔，忽略" else "忽略", { finish(false) }, Modifier.weight(1f), enabled = !busy && (!review || comparison != null))
-            FoldLedgerPrimaryButton(if (test) "测试确认" else if (review) "新的一笔" else "确认记账", { finish(true) }, Modifier.weight(if (review) 1f else 2.35f),
-                enabled = !busy && (!review || comparison != null) && (test || (parsedAmount != null && validPrimary != null && (child == null || validChild != null))))
+            FoldLedgerPrimaryButton(if (test) "测试确认" else if (review) "新的一笔" else if (claiming) "确认报销" else "确认记账",
+                { finish(true) }, Modifier.weight(if (review) 1f else if (choices == null && !claiming) 2.35f else 1.65f),
+                enabled = !busy && claimReady && (!review || comparison != null) && (test ||
+                    (parsedAmount != null && payment.primaryId != null && (claiming || validPrimary != null && (child == null || validChild != null)))))
+            if (choices != null || claiming) FoldLedgerSecondaryButton(if (claiming) "切回支出" else "切换报销", {
+                focus.clearFocus()
+                failure = null
+                if (!claiming && choices != null && kindId == null) {
+                    projectId = choices.pinned?.id
+                    kindId = choices.guess(validPrimary?.name).id
+                }
+                claiming = !claiming
+                scope.launch { pickScroll.scrollTo(0) }
+            }, Modifier.weight(if (review) 1f else 1.45f), enabled = !busy)
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClaimCategories(rows: List<com.foldledger.app.core.reimbursement.ClaimCategory>,
+    selected: Long?, choose: (Long) -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        rows.forEach { row -> Pill(row.name, selected == row.id, icon = { com.foldledger.app.ui.reimbursement.ClaimCategoryIcon(row.name, 18.dp) }) { choose(row.id) } }
     }
 }
 

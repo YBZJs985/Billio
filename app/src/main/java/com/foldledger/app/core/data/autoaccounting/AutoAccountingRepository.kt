@@ -20,6 +20,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+internal data class PaymentClaim(val projectId: Long?, val newProject: String?, val categoryId: Long)
+
 internal data class PaymentDraft(
     val note: String,
     val primaryId: Long?,
@@ -133,11 +135,21 @@ internal class AutoAccountingRepository(
         pending.saveDraft(id, draft.note.take(80), draft.primaryId, draft.childId, amount)
     }
 
-    suspend fun confirm(id: Long, draft: PaymentDraft, asNew: Boolean = false): Boolean = db.withTransaction {
+    suspend fun confirm(id: Long, draft: PaymentDraft, asNew: Boolean = false,
+                        claim: PaymentClaim? = null): Boolean = db.withTransaction {
         val record = pending.getById(id)?.takeIf { it.status == PendingAutoRecordStatus.PENDING }
             ?: return@withTransaction false
         if (record.possibleId != null && !asNew) return@withTransaction false
-        confirmLocked(record, draft, clock()) != null
+        if (claim != null && record.detectedType != TransactionType.EXPENSE) return@withTransaction false
+        val saved = confirmLocked(record, draft, clock()) ?: return@withTransaction false
+        if (claim != null) {
+            val claims = com.foldledger.app.core.reimbursement.ClaimRepository(db, clock)
+            val project = claim.newProject?.let {
+                claims.project(com.foldledger.app.core.reimbursement.ClaimProject(name = it))
+            } ?: claim.projectId
+            claims.mark(listOf(saved.first), project, claim.categoryId, note = draft.note.trim().take(80))
+        }
+        true
     }
 
     /**

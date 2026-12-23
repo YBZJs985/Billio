@@ -21,7 +21,9 @@ internal val AssetTransferEntity.canDeleteIndividually: Boolean
     get() = transferKind == TransferKind.TRANSFER && originKey?.startsWith("qianji:") != true
 
 internal val AssetTransferEntity.canEditAmount: Boolean
-    get() = canDeleteIndividually && !isRecurringTransfer && cycleKey == null && originKey == null
+    get() = canDeleteIndividually && originKey == null && (!isRecurringTransfer || cycleKey != null)
+
+data class JarBalanceEdit(val expected: Long, val target: Long)
 
 data class AssetAccountOverview(
     val account: AssetAccountEntity,
@@ -130,12 +132,13 @@ class AssetAccountRepository(
 
     fun observePortfolio(includeArchived: Boolean = false): Flow<AssetPortfolioSnapshot> =
         database.invalidationTracker.createFlow(
-            "claim_batches", "claim_prefs", "claims", "asset_accounts", "asset_preferences", "transactions", "transaction_assets", "asset_transfers",
+            "saving_entries", "claim_batches", "claim_prefs", "claims", "asset_accounts", "asset_preferences", "transactions", "transaction_assets", "asset_transfers",
             "money_flow_items", "money_flow_settlements", "money_flow_allocations", "money_flow_contacts"
         ).map { snapshot(includeArchived) }.distinctUntilChanged()
 
     suspend fun <T> atomic(action: suspend () -> T) = database.withTransaction { action() }
 
+    fun jarHistory(id: Long, limit: Int) = dao.jarHistory(id, limit)
     fun bills(id: Long, limit: Int) = dao.bills(id, limit)
     fun transfers(id: Long, limit: Int) = dao.transfers(id, limit)
     fun executions() = dao.executions()
@@ -181,11 +184,12 @@ class AssetAccountRepository(
         AssetPortfolioSnapshot(rows, assets, liabilities, assets - liabilities, dao.recent(), prefs, installments, claims, payables, pending)
     }
 
-    suspend fun saveAccount(input: AssetAccountEntity): Long = atomic {
+    suspend fun saveAccount(input: AssetAccountEntity, balanceEdit: JarBalanceEdit? = null): Long = atomic {
         val value = preparePocket(input)
+        if (balanceEdit != null) require(value.pocket != null && value.id != 0L) { "存钱罐已变更" }
         require(value.includeInNetWorth || dao.getAllAccountsOnce().none {
             it.pocket?.autoDepositSourceAccountId == value.id
-        }) { "请先更换荷包的扣款账户" }
+        }) { "请先更换存钱罐的扣款账户" }
         val before = if (value.id == 0L) null else requireNotNull(dao.getById(value.id)) { "账户已变更" }
         require(value.name.isNotBlank() && value.name.length <= 24) { "请填写账户名称（最多 24 字）" }
         require(value.billingDay?.let { it in 1..31 } != false && value.repaymentDay?.let { it in 1..31 } != false)
@@ -203,7 +207,14 @@ class AssetAccountRepository(
             dao.insertAccount(value.copy(createdAtEpochMs = now, updatedAtEpochMs = now,
                 sortOrder = (all.maxOfOrNull { it.sortOrder } ?: -1) + 1, isDefault = all.isEmpty() && value.pocket == null))
         } else {
-            dao.updateAccount(value.copy(initialBalanceMinor = before.initialBalanceMinor, isDefault = before.isDefault,
+            // Reconcile the displayed total once. Keep postings (and the paired account) untouched.
+            val opening = if (balanceEdit != null) {
+                val current = snapshot().accounts.single { it.account.id == value.id }.currentBalanceMinor
+                require(current == balanceEdit.expected) { "存钱罐余额已变化，请重新打开核对" }
+                require(balanceEdit.target in 0L..99999999999L) { "请输入有效的当前余额" }
+                Math.addExact(before.initialBalanceMinor, Math.subtractExact(balanceEdit.target, current))
+            } else before.initialBalanceMinor
+            dao.updateAccount(value.copy(initialBalanceMinor = opening, isDefault = before.isDefault,
                 lastSettledCycleKey = before.lastSettledCycleKey, lastExecutedCycleKey = before.lastExecutedCycleKey,
                 lastReminderKey = before.lastReminderKey, updatedAtEpochMs = now))
             value.id
@@ -236,11 +247,11 @@ class AssetAccountRepository(
         }
         val old = dao.getById(input.id)?.pocket
         val source = rule.autoDepositSourceAccountId?.let { dao.getById(it) }
-        require(rule.valid(source) && input.includeInNetWorth && input.initialBalanceMinor >= 0) {
+        require(rule.valid(source) && (rule.standalone || input.includeInNetWorth) && (old != null || input.initialBalanceMinor >= 0)) {
             "请核对金额、支取规则及计入净资产的扣款账户"
         }
         val today = Instant.ofEpochMilli(clock()).atZone(ZoneId.systemDefault()).toLocalDate()
-        var configured = rule.start(old, today)
+        var configured = rule.copy(correctedDays = old?.correctedDays ?: rule.correctedDays).start(old, today)
         val due = configured.nextPayout
         if (due != null && dao.payoutExists("pocket:${input.id}:$due")) {
             configured = configured.copy(nextPayout = configured.dueOnOrAfter(LocalDate.ofEpochDay(due + 1))?.toEpochDay())
@@ -336,6 +347,7 @@ class AssetAccountRepository(
         database.withTransaction {
             val existing = requireNotNull(dao.getById(accountId)) { "账户不存在" }
             val current = snapshot().accounts.single { it.account.id == accountId }.currentBalanceMinor
+            if (existing.pocket != null) require(targetCurrentBalanceMinor in 0L..99999999999L) { "请输入有效的当前余额" }
             require(current == currentComputedBalanceMinor) { "余额已变化，请重新核对" }
             val delta = Math.subtractExact(targetCurrentBalanceMinor, current)
             dao.updateAccount(
@@ -350,17 +362,22 @@ class AssetAccountRepository(
     suspend fun setDefaultAccount(accountId: Long) {
         val now = clock()
         database.withTransaction {
-            require(requireNotNull(dao.getById(accountId)).pocket == null) { "专款荷包不能作为日常默认账户" }
+            require(requireNotNull(dao.getById(accountId)).pocket == null) { "存钱罐不能作为日常默认账户" }
             dao.setDefaultAccount(accountId, now)
         }
     }
 
     suspend fun deleteAccount(accountId: Long) {
         database.withTransaction {
-            require(dao.getAllAccountsOnce().none { it.pocket?.autoDepositSourceAccountId == accountId }) { "请先更换荷包的扣款账户" }
+            require(dao.getAllAccountsOnce().none { it.pocket?.autoDepositSourceAccountId == accountId }) { "请先更换存钱罐的扣款账户" }
             require(dao.getAllAccountsOnce().none { it.autoRepaySourceAccountId == accountId && it.autoRepayEnabled }) { "请先更换信用账户的扣款账户" }
-            require(dao.getAllTransfersOnce().none { it.fromAssetId == accountId || it.toAssetId == accountId }) { "该账户有转账记录，删除会改变对方余额" }
+            val target = requireNotNull(dao.getById(accountId)) { "账户已删除" }
+            require(dao.getAllTransfersOnce().none { it.fromAssetId == accountId || it.toAssetId == accountId }) {
+                if (target.pocket != null) "还有关联账户的转账，请先在转账记录中撤回，避免改变对方余额"
+                else "该账户有转账记录，删除会改变对方余额"
+            }
             require(database.claimDao().batches().none { it.accountId == accountId }) { "该账户有报销回款，请先撤销对应核销" }
+            if (target.pocket != null) dao.deleteJarEntries(accountId)
             dao.deleteAccount(accountId)
         }
     }
@@ -429,18 +446,33 @@ class AssetAccountRepository(
         }
     }
 
-    suspend fun editTransferAmount(expected: AssetTransferEntity, amount: Long) = database.withTransaction {
+    suspend fun editTransferAmount(expected: AssetTransferEntity, amount: Long, note: String = expected.note) = database.withTransaction {
         require(expected.canEditAmount && dao.transferById(expected.id) == expected) { "记录已变化，请重新核对" }
         require(amount > 0 && amount <= Long.MAX_VALUE - expected.feeMinor) { "请输入有效金额" }
         val from = requireNotNull(dao.getById(expected.fromAssetId))
         val to = requireNotNull(dao.getById(expected.toAssetId))
         require(!from.isArchived && !to.isArchived && from.accountGroup != AccountGroup.CREDIT &&
-            to.accountGroup in setOf(AccountGroup.FUND, AccountGroup.PREPAID)) { "账户状态已变化" }
-        check(dao.updateTransferAmount(expected.id, amount) == 1)
+            (if (to.pocket != null) expected.cycleKey != null && amount <= 99999999999L
+             else expected.cycleKey == null && to.accountGroup in setOf(AccountGroup.FUND, AccountGroup.PREPAID))) { "账户状态已变化" }
+        if (to.pocket != null) {
+            val day = requireNotNull(expected.cycleKey)
+            val same = dao.depositId(to.id, from.id, day, amount)
+            require(same == null || same == expected.id) { "当天已有同额转入，请核对" }
+            if (expected.isRecurringTransfer) pockets.suppress(to, day)
+        }
+        check(dao.updateTransfer(expected.copy(amountMinor = amount, note = note.trim().take(200))) == 1)
         // Validate aggregate sums inside this transaction so overflow rolls the edit back.
         val balances = snapshot().accounts
+        if (to.pocket != null && amount > expected.amountMinor) {
+            require(balances.single { it.account.id == from.id }.currentBalanceMinor >= 0) {
+                "转出账户余额不足，请核对账户余额或存入金额"
+            }
+        }
+        require(to.pocket == null || balances.single { it.account.id == to.id }.currentBalanceMinor >= 0) {
+            "修改后余额不足，请核对已取出或支付的金额"
+        }
         require(from.accountGroup != AccountGroup.SAVINGS_POCKET ||
-            balances.single { it.account.id == from.id }.currentBalanceMinor >= 0) { "荷包余额不足" }
+            balances.single { it.account.id == from.id }.currentBalanceMinor >= 0) { "存钱罐余额不足" }
     }
 
     suspend fun deleteTransfer(expected: AssetTransferEntity) = database.withTransaction {
@@ -449,7 +481,8 @@ class AssetAccountRepository(
         val target = requireNotNull(dao.getById(current.toAssetId))
         if (target.accountGroup == AccountGroup.SAVINGS_POCKET) {
             val balance = snapshot(includeArchived = true).accounts.single { it.account.id == target.id }.currentBalanceMinor
-            require(balance >= current.amountMinor) { "荷包余额不足，无法撤回这笔转入" }
+            require(balance >= current.amountMinor) { "存钱罐余额不足，无法撤回这笔转入" }
+            if (current.isRecurringTransfer) pockets.suppress(target, requireNotNull(current.cycleKey))
         }
         dao.deleteTransfer(current.id)
     }

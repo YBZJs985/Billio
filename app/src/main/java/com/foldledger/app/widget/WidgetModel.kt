@@ -1,6 +1,7 @@
 package com.foldledger.app.widget
 
 import com.foldledger.app.R
+import com.foldledger.app.core.data.BudgetPeriod
 import com.foldledger.app.core.model.MoneyFormatter
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -71,9 +72,12 @@ internal enum class Metric(val label: String, val periodBased: Boolean = true, v
     OUT_COUNT("支出笔数", publicCount = true), IN_COUNT("收入笔数", publicCount = true),
     REPEAT("常记", false), PENDING("待确认", false, true),
     WORTH("净资产", false), ASSETS("总资产", false), DEBT("总负债", false),
-    CREDIT("信用欠款", false), POCKET("专款余额", false), FUNDS("资金账户", false), ACCOUNT("指定账户", false);
+    CREDIT("信用欠款", false), POCKET("专款余额", false), FUNDS("资金账户", false), ACCOUNT("指定账户", false),
+    BUDGET_LEFT("剩余预算", false), BUDGET_DAILY("每日可用", false);
 
-    val needsAssets get() = !periodBased && this != REPEAT && this != PENDING
+    val needsBudget get() = this == BUDGET_LEFT || this == BUDGET_DAILY
+
+    val needsAssets get() = !periodBased && !needsBudget && this != REPEAT && this != PENDING
 }
 
 internal enum class Quick(val label: String, val action: String, val icon: Int) {
@@ -85,6 +89,7 @@ internal enum class Quick(val label: String, val action: String, val icon: Int) 
     DAILY("今日", TODAY, R.drawable.widget_daily),
     SEARCH("搜索", "com.foldledger.app.widget.SEARCH", R.drawable.widget_search),
     CALENDAR("日历", "com.foldledger.app.widget.CALENDAR", R.drawable.widget_calendar),
+    BUDGET("预算", "com.foldledger.app.widget.BUDGET", R.drawable.widget_stats),
     STATS("统计", "com.foldledger.app.widget.STATS", R.drawable.widget_stats),
     ASSETS("资产", "com.foldledger.app.widget.ASSETS", R.drawable.widget_assets),
     SCHEDULE("定时", "com.foldledger.app.widget.SCHEDULE", R.drawable.widget_timer),
@@ -111,13 +116,18 @@ internal data class Style(
     val right: Quick = Quick.IN,
     val period2: Period = period,
     val account: Long? = null,
-    val account2: Long? = null
+    val account2: Long? = null,
+    val showActions: Boolean = true
 ) {
+    fun slots(shape: Shape) = if (showActions) shape.slots else when (shape) {
+        Shape.SHORT, Shape.TALL -> 1
+        else -> 2
+    }
     val primary get() = if (reverse) right else left
     val secondary get() = if (reverse) left else right
     fun actions(a: Quick, b: Quick) = copy(left = a, right = b, reverse = false)
     fun encode() = listOf(period, first, second, palette, hidden, reverse, showPending,
-        left, right, period2, account ?: "", account2 ?: "").joinToString("|")
+        left, right, period2, account ?: "", account2 ?: "", showActions).joinToString("|")
 
     companion object {
         fun decode(value: String?, shape: Shape? = null): Style = runCatching {
@@ -126,11 +136,22 @@ internal data class Style(
                 p[4].toBooleanStrict(), p[5].toBooleanStrict(), p.getOrNull(6)?.toBooleanStrict() ?: true,
                 p.getOrNull(7)?.let(Quick::valueOf) ?: Quick.OUT,
                 p.getOrNull(8)?.let(Quick::valueOf) ?: Quick.IN,
-                Period.valueOf(p.getOrNull(9) ?: p[0]), p.getOrNull(10)?.toLongOrNull(), p.getOrNull(11)?.toLongOrNull())
+                Period.valueOf(p.getOrNull(9) ?: p[0]), p.getOrNull(10)?.toLongOrNull(), p.getOrNull(11)?.toLongOrNull(),
+                p.getOrNull(12)?.toBooleanStrict() ?: true)
         }.getOrElse {
             if (shape == Shape.PANEL || shape == Shape.WIDE) Style(palette = Palette.NIGHT, second = Metric.COUNT) else Style()
         }
     }
+}
+
+internal fun budgetStat(metric: Metric, period: BudgetPeriod?, hidden: Boolean): Pair<String, String> {
+    require(metric.needsBudget)
+    if (hidden) return metric.label to "••••"
+    if (period == null) return metric.label to "—"
+    if (period.budget.amount == 0L) return metric.label to "未设置"
+    if (metric == Metric.BUDGET_DAILY) return metric.label to MoneyFormatter.formatDisplay(period.daily)
+    return if (period.balance < 0) "已超支" to MoneyFormatter.formatDisplay(-period.balance)
+        else metric.label to MoneyFormatter.formatDisplay(period.balance)
 }
 
 internal fun pendingLabel(count: Int, enabled: Boolean, shape: Shape): String? {

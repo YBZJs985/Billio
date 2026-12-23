@@ -62,7 +62,7 @@ internal data class FusionLayout(
     companion object {
         // 独立订阅雷达已整合进订阅管理；退款到账已并入对应账单，不再作为独立洞察卡展示
         val defaultOrder = run {
-            listOf(FeatureCard.FORECAST, FeatureCard.BUDGET, FeatureCard.ASSETS, FeatureCard.MONEY_FLOW, FeatureCard.RUNWAY, FeatureCard.PLANS,
+            listOf(FeatureCard.FORECAST, FeatureCard.BUDGET, FeatureCard.ASSETS, FeatureCard.SAVINGS, FeatureCard.MONEY_FLOW, FeatureCard.RUNWAY, FeatureCard.PLANS,
                 FeatureCard.COST, FeatureCard.TIME, FeatureCard.LIFECYCLE, FeatureCard.ANNUAL)
         }
         private val retiredRadarTokens = setOf("RADAR", "subscriptions", "SUBSCRIPTIONS", "REFUNDS", "refunds")

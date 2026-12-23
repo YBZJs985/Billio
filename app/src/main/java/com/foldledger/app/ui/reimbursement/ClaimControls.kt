@@ -22,7 +22,6 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import com.foldledger.app.ui.designpreview.PreviewEntryDraft
 import kotlin.math.roundToInt
 
 internal val LocalClaimInline = compositionLocalOf { false }
@@ -46,6 +45,22 @@ internal fun ClaimForm(title: String, subtitle: String? = null, confirmText: Str
             FoldLedgerPrimaryButton(confirmText, onConfirm, Modifier.weight(1f), enabled = confirmEnabled)
         }
     }
+}
+
+internal val LocalClaimEntry = compositionLocalOf<Boolean?> { null }
+
+@Composable
+internal fun ClaimEntrySwitch() {
+    val prefs = LocalClaims.current.data.prefs
+    val entry = LocalClaimEntry.current ?: return
+    val app = (LocalContext.current.applicationContext as com.foldledger.app.FoldLedgerApplication).appContainer
+    val update = claimAction()
+    FoldLedgerSelectionRow("开启报销", entry && prefs.enabled, { on ->
+        update {
+            if (prefs.enabled != on) settings { it.copy(enabled = on) }
+            app.preferencesRepository.setClaimEntryEnabled(on)
+        }
+    })
 }
 
 internal val LocalClaims = compositionLocalOf { ClaimSnapshot() }
@@ -86,13 +101,21 @@ internal fun Strip(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-internal fun Pill(label: String, selected: Boolean = false, danger: Boolean = false, click: () -> Unit) {
-    val shape = Shape.PillShape
-    Box(Modifier.heightIn(min = 34.dp).clip(shape).background(when {
+internal fun Pill(label: String, selected: Boolean = false, danger: Boolean = false, icon: (@Composable () -> Unit)? = null, click: () -> Unit) {
+    val shape = Shape.ChipShape
+    val outline = when {
+        selected -> C.WarmSelectedBorder
+        danger -> C.WarmDangerInk.copy(alpha = .32f)
+        else -> C.InkPrimary.copy(alpha = .14f)
+    }
+    Row(Modifier.heightIn(min = 36.dp).border(Shape.BorderHairline, outline, shape).clip(shape).background(when {
         selected -> C.AccentYellow.copy(alpha = if (C.isDark) .32f else .55f)
         danger -> C.DangerSurfaceSoft
         else -> C.InkMuted.copy(alpha = .075f)
-    }).clickable(onClick = click).padding(horizontal = 12.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
+    }).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = click)
+        .padding(horizontal = 11.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        icon?.invoke()
         Label(label, size = 12, bold = selected, color = if (danger) C.WarmDangerInk else C.WarmInk)
     }
 }
@@ -110,43 +133,18 @@ internal fun Paper(content: @Composable ColumnScope.() -> Unit) {
 internal fun ProjectPicker(id: Long?, all: Boolean = false, change: (Long?) -> Unit) {
     val snap = LocalClaims.current
     var create by rememberSaveable { mutableStateOf(false) }
-    Strip {
-        Pill(if (all) "全部项目" else "无项目", id == null) { change(null) }
-        snap.data.projects.filter { !it.archived || it.id == id }.forEach {
-            Pill((if (it.pinned) "⚑ " else "") + it.name, id == it.id) { change(it.id) }
-        }
-        Pill("＋ 新建") { create = true }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    val default = if (all) "全部项目" else "无项目"
+    val projects = snap.data.projects.filter { !it.archived || it.id == id }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        EntryField("报销项目", projects.find { it.id == id }?.name ?: default, Modifier.weight(1f)) { choosing = true }
+        FoldLedgerTextAction("＋ 新建", { create = true })
     }
+    if (choosing) FoldLedgerSelectionSheetOrDialog("报销项目",
+        listOf(FoldLedgerSelectionOption(0L, default)) + projects.map {
+            FoldLedgerSelectionOption(it.id, it.name, if (it.pinned) "默认" else it.target.ifBlank { null })
+        }, id ?: 0L, { change(it.takeUnless { key -> key == 0L }); choosing = false }, { choosing = false })
     if (create) ProjectForm(ClaimProject(name = ""), { create = false }) { change(it) }
-}
-
-@Composable
-internal fun CategoryPicker(category: Long, receipt: String, select: (Long) -> Unit, mark: (String) -> Unit,
-    more: @Composable RowScope.() -> Unit = {}) {
-    val snap = LocalClaims.current
-    val initial = remember { category }
-    Strip {
-        more()
-        Pill(if (receipt == "NONE") "票据" else receipts.getValue(receipt), receipt != "NONE") {
-            mark(when (receipt) { "NONE" -> "HAS_RECEIPT"; "HAS_RECEIPT" -> "NO_RECEIPT"; else -> "NONE" })
-        }
-        snap.data.categories.sortedBy { it.id != initial }.forEach { row -> Pill(row.name, category == row.id) { select(row.id) } }
-    }
-}
-
-@Composable
-internal fun EntryClaim(draft: PreviewEntryDraft, name: String, update: (PreviewEntryDraft) -> Unit) {
-    var note by remember { mutableStateOf(false) }
-    ProjectPicker(draft.claimProject) { update(draft.copy(claimProject = it)) }
-    CategoryPicker(draft.claimCategory ?: LocalClaims.current.guess(name).id, draft.claimReceipt,
-        { update(draft.copy(claimCategory = it)) }, { update(draft.copy(claimReceipt = it)) }) {
-        Pill("报销备注", draft.claimNote.isNotBlank()) { note = true }
-    }
-    if (note) {
-        var value by remember { mutableStateOf(draft.claimNote) }
-        ClaimForm("报销备注", onConfirm = { update(draft.copy(claimNote = value)); note = false },
-            onDismiss = { note = false }) { FoldLedgerInputField(value, { value = it }, placeholder = "默认使用账单备注") }
-    }
 }
 
 @Composable
@@ -181,8 +179,8 @@ internal fun ProjectForm(row: ClaimProject, close: () -> Unit, select: (Long) ->
 internal fun ClaimSwitches(short: Boolean = false) {
     val prefs = LocalClaims.current.data.prefs
     val update = claimAction()
-    FoldLedgerSelectionRow("启用项目报销", prefs.enabled, { on -> update { settings { it.copy(enabled = on) } } })
     if (!short) {
+        ClaimEntrySwitch()
         Rule()
         FoldLedgerSelectionRow("计入个人日常预算与生活成本", prefs.personal, { on -> update { settings { it.copy(personal = on) } } })
         Label("关闭时仍扣减付款账户余额，个人预算与生活成本仅计入自费差额。", size = 12)
@@ -214,7 +212,8 @@ internal fun CategoryManager() {
                             if (index != target) move { reorder(rows.toMutableList().apply { add(target, removeAt(index)) }) }
                         }) { change, delta -> change.consume(); offset += delta.y }
                 }.padding(horizontal = 12.dp, vertical = 6.dp))
-                Label(row.name, Modifier.weight(1f), 15, true)
+                ClaimCategoryIcon(row.name)
+                Label(row.name, Modifier.weight(1f).padding(start = 8.dp), 15, true)
                 if (dragging == index) Label("移至第 ${(index + (offset / height).roundToInt()).coerceIn(rows.indices) + 1} 位")
                 else if (!row.fallback) Pill("编辑") { edit = row }
             }

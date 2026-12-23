@@ -152,11 +152,13 @@ fun RedesignLedgerSheet(
     val flash = chat?.flash ?: LocalBillFlash.current
     val assets = com.foldledger.app.ui.assets.LocalAssets.current
     val portfolio = assets?.data
+    val editSaving = assets?.let { com.foldledger.app.ui.assets.rememberSavingEditor(it.repo, it.data) }
     val removeTransfer = assets?.let { com.foldledger.app.ui.assets.rememberTransferRemoval(it.data, it.repo, it.notice) }
     val editTransfer = if (assets != null && removeTransfer != null) com.foldledger.app.ui.assets.rememberTransferEditor(assets.data, assets.repo, assets.notice, removeTransfer) else null
     val moves = if (linked || portfolio == null) emptyList() else com.foldledger.app.ui.assets.LocalTransferRows.current
     val zone = java.time.ZoneId.systemDefault()
-    val days = remember(dayGroups, moves, zone) { com.foldledger.app.ui.assets.timeline(dayGroups, moves, zone) }
+    val savings = if (linked || portfolio == null) emptyList() else com.foldledger.app.ui.assets.LocalSavingRows.current
+    val days = remember(dayGroups, moves, savings, zone) { com.foldledger.app.ui.assets.timeline(dayGroups, moves, zone, savings) }
     val target=chat?.flash?.first
     val targetIndex=androidx.compose.runtime.remember(target,days,header!=null) {
         if(target==null) null else {
@@ -214,6 +216,7 @@ fun RedesignLedgerSheet(
                 contentType = { _, item -> if (item.bill == null) "transfer" else "bill" }) { row, item ->
                 val tx = item.bill
                 if (tx == null) {
+                    if (portfolio != null && item.saving != null && editSaving != null) com.foldledger.app.ui.assets.SavingRow(item.saving, portfolio, editSaving)
                     if (portfolio != null && item.transfer != null && removeTransfer != null) {
                         com.foldledger.app.ui.assets.TransferTimelineRow(item.transfer, portfolio, editTransfer, removeTransfer)
                     }
@@ -559,12 +562,27 @@ fun RedesignEntryWorkbench(
         val assets = com.foldledger.app.ui.assets.LocalAssets.current
         val showTransfer = editingId == null && assets != null && com.foldledger.app.ui.assets.LocalQuickTransfer.current
         val transferMode = showTransfer && draft.transfer
+        val claimData = LocalClaims.current
+        val entryEnabled = LocalClaimEntry.current
+        val canClaim = showTransfer && entryEnabled == true && claimData.data.prefs.enabled && LocalClaimRepo.current != null
+        val claimMode = canClaim && draft.claim && !transferMode && draft.type == TransactionType.EXPENSE
+        LaunchedEffect(entryEnabled, canClaim, draft.claim) {
+            if (draft.claim && (entryEnabled == false || !claimData.data.prefs.enabled || draft.transfer || draft.type != TransactionType.EXPENSE)) updateDraft(draft.copy(claim = false))
+        }
+        val switchClaim: (() -> Unit)? = if (!canClaim) null else ({
+            val expense = draft.type == TransactionType.EXPENSE
+            updateDraft(draft.copy(type = TransactionType.EXPENSE, transfer = false, claim = true,
+                selectedPrimaryId = if (expense) draft.selectedPrimaryId else safeExpenseCategories.first().id,
+                selectedSubCategory = draft.selectedSubCategory.takeIf { expense },
+                selectedSubCategoryId = draft.selectedSubCategoryId.takeIf { expense },
+                claimProject = draft.claimProject ?: claimData.pinned?.id))
+        })
         val switchTransfer: (() -> Unit)? = if (!showTransfer) null else ({
             val funds = assets.data.accounts.map { it.account }.filter {
                 it.accountGroup == com.foldledger.app.core.database.entity.AccountGroup.FUND
             }
             val from = draft.transferFrom ?: funds.firstOrNull { it.id == draft.assetId }?.id ?: funds.firstOrNull()?.id
-            updateDraft(draft.copy(transfer = true, transferFrom = from,
+            updateDraft(draft.copy(transfer = true, claim = false, transferFrom = from,
                 transferTo = draft.transferTo ?: funds.firstOrNull { it.id != from }?.id))
         })
         val hasRefundAction = editingId != null && draft.type == TransactionType.EXPENSE && manageRefunds != null
@@ -609,7 +627,7 @@ fun RedesignEntryWorkbench(
                 }
                 updateDraft(
                     draft.copy(
-                        type = newType, transfer = false,
+                        type = newType, transfer = false, claim = false,
                         selectedPrimaryId = nextList.first().id,
                         selectedSubCategory = null,
                         selectedSubCategoryId = null
@@ -636,6 +654,7 @@ fun RedesignEntryWorkbench(
                         selectedType = draft.type,
                         onSelectType = onSwitchType,
                         transfer = transferMode, onTransfer = switchTransfer,
+                        claim = claimMode, onClaim = switchClaim,
                         liquid = true,
                         modifier = Modifier.align(Alignment.Center)
                     )
@@ -662,6 +681,7 @@ fun RedesignEntryWorkbench(
                         selectedType = draft.type,
                         onSelectType = onSwitchType,
                         transfer = transferMode, onTransfer = switchTransfer,
+                        claim = claimMode, onClaim = switchClaim,
                         liquid = true,
                         modifier = Modifier.align(Alignment.Center)
                     )
@@ -671,7 +691,10 @@ fun RedesignEntryWorkbench(
                 }
             }
 
-            if (transferMode) {
+            if (claimMode) {
+                EntryClaim(draft, categories, selectedCategory, ::updateDraft,
+                    Modifier.fillMaxWidth().weight(1f, fill = fillFullHeight))
+            } else if (transferMode) {
                 com.foldledger.app.ui.assets.QuickTransferAccounts(assets, draft, ::updateDraft,
                     Modifier.fillMaxWidth().weight(1f, fill = fillFullHeight), tightPane)
             } else {
@@ -737,7 +760,7 @@ fun RedesignEntryWorkbench(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        val contextChip = if (transferMode) "转账" else if (draft.selectedSubCategory != null) {
+                        val contextChip = if (transferMode) "转账" else if (claimMode) "垫付金额" else if (draft.selectedSubCategory != null) {
                             "${selectedCategory.name} · ${draft.selectedSubCategory}"
                         } else {
                             selectedCategory.name
@@ -821,6 +844,7 @@ fun RedesignEntryWorkbench(
                     }
 
                     if (!transferMode) {
+                    if (!claimMode) {
                     val noteContext = androidx.compose.ui.platform.LocalContext.current
                     val historicalNoteStats = LocalHistoricalNoteStats.current
                     val topCategoryRec = remember(draft.noteText, categories, historicalNoteStats, noteContext) {
@@ -898,11 +922,9 @@ fun RedesignEntryWorkbench(
                         )
                     }
 
+                    }
                     val metaPicker = LocalEntryMetaPicker.current
-                    val claimData = LocalClaims.current
-                    val canClaim = draft.type == TransactionType.EXPENSE && !draft.transfer &&
-                        draft.editingTransactionId == null && claimData.data.prefs.enabled && LocalClaimRepo.current != null
-                    if (metaPicker != null && (!shortWindow || isDualPaneEmbedded || canClaim)) {
+                    if (metaPicker != null && (!shortWindow || isDualPaneEmbedded || claimMode)) {
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -924,12 +946,6 @@ fun RedesignEntryWorkbench(
                                 onClick = metaPicker.onPickAsset,
                                 tag = "entry_asset_pill"
                             )
-                            if (canClaim) Pill(if (draft.claim) "报销 · 已开" else "报销", draft.claim) {
-                                updateDraft(draft.copy(claim = !draft.claim, claimProject = draft.claimProject ?: claimData.pinned?.id))
-                            }
-                        }
-                        androidx.compose.animation.AnimatedVisibility(visible = canClaim && draft.claim) {
-                            Column { EntryClaim(draft, selectedCategory.name, ::updateDraft) }
                         }
                     }
 
