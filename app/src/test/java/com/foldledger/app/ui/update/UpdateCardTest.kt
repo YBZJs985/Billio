@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.foldledger.app.core.update.DownloadRoute
 import com.foldledger.app.core.update.UpdateRelease
 import org.junit.*
 import org.junit.runner.RunWith
@@ -59,6 +60,18 @@ class UpdateCardTest {
         val b = details.fetchSemanticsNode().boundsInRoot
         if (scale == 1f) Assert.assertTrue(a.right <= b.left && a.bottom > b.top)
         else Assert.assertTrue(a.bottom <= b.top)
+    }
+
+    @Test fun chooseDeliveryRoute() {
+        val selected = mutableStateOf(DownloadRoute.AUTO)
+        rule.setContent {
+            UpgradeCard("0.1.98", 42986463, "优化更新下载", null, false, false, false,
+                false, null, {}, {}, route = selected.value, onRoute = { selected.value = it }) {}
+        }
+        for (route in listOf(DownloadRoute.MIRROR, DownloadRoute.DIRECT, DownloadRoute.AUTO)) {
+            rule.onNodeWithText(route.label).performScrollTo().performClick()
+            rule.runOnIdle { Assert.assertEquals(route, selected.value) }
+        }
     }
 
     private fun exercise() {

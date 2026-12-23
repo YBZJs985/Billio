@@ -32,6 +32,56 @@ class UpdateSourceTest {
         "assets":[{"name":"debug.apk"},{"name":"unsigned.apk"},
         {"name":"$file","size":123,"browser_download_url":"https://github.com/a/b/releases/download/v/app.apk"}]}
     """)
+    private fun publicApk(): UpdateRelease {
+        val json = github("v0.1.98", "Billio-v0.1.98-b106.apk")
+        json.getJSONArray("assets").getJSONObject(2).put("digest", "sha256:" + "a".repeat(64))
+        return parseGithub(json, 105, "0.1.98")!!
+    }
+
+    @Test fun onlyAuthenticatedPublicAssetsCanBeMirrored() {
+        val release = publicApk()
+        assertEquals("gh-proxy.com", release.mirrorUrl()?.host)
+        assertNull(release.copy(channel = UpdateChannel.BETA_PGYER).mirrorUrl())
+        assertNull(release.copy(sha256 = null).mirrorUrl())
+        assertNull(release.copy(downloadUrl = java.net.URL("${release.downloadUrl}?token=private")).mirrorUrl())
+        assertEquals(106L, release.versionCode)
+    }
+
+    @Test fun fastMirrorFallsBackOnDigestMismatch() = runBlocking {
+        val seen = mutableListOf<DownloadRoute>()
+        val result = publicApk().fetchByRoute(DownloadRoute.AUTO, { it.host == "gh-proxy.com" }) { route, _ ->
+            seen += route
+            if (route == DownloadRoute.MIRROR) java.security.MessageDigest.getInstance("SHA-256").checkApk(publicApk().sha256)
+            route
+        }
+        assertEquals(DownloadRoute.DIRECT, result)
+        assertEquals(listOf(DownloadRoute.MIRROR, DownloadRoute.DIRECT), seen)
+    }
+
+    @Test fun directFailureTriesMirrorAndExplicitChoiceDoesNotProbe() = runBlocking {
+        val release = publicApk()
+        assertEquals(DownloadRoute.MIRROR, release.fetchByRoute(DownloadRoute.AUTO, { it.host == "github.com" }) { route, _ ->
+            if (route == DownloadRoute.DIRECT) throw IOException()
+            route
+        })
+        for (choice in listOf(DownloadRoute.MIRROR, DownloadRoute.DIRECT)) {
+            assertEquals(choice, release.fetchByRoute(choice, { error("unexpected probe") }) { route, _ -> route })
+        }
+        val beta = release.copy(channel = UpdateChannel.BETA_PGYER)
+        assertEquals(beta.downloadUrl, beta.fetchByRoute(DownloadRoute.AUTO, { error("beta probe") }) { _, url -> url })
+    }
+
+    @Test fun cancelDoesNotRetry() = runBlocking {
+        var attempts = 0
+        try {
+            publicApk().fetchByRoute<Unit>(DownloadRoute.AUTO, { true }) { _, _ ->
+                attempts++
+                throw kotlinx.coroutines.CancellationException()
+            }
+            fail()
+        } catch (_: kotlinx.coroutines.CancellationException) { assertEquals(1, attempts) }
+    }
+
     @Test fun preferBuild() {
         val json = github("v0.1.97-b16")
         assertEquals(16L, parseGithub(json, 15, "0.1.97")!!.versionCode)

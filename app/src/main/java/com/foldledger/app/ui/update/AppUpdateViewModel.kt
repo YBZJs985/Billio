@@ -28,7 +28,7 @@ internal sealed interface UpdateState {
     data class Checking(val manual: Boolean) : UpdateState
     data class Status(val message: String) : UpdateState
     data class Offer(val release: UpdateRelease, val failed: Boolean = false) : UpdateState
-    data class Downloading(val release: UpdateRelease, val progress: Int? = null, val bytes:Long=0, val total:Long?=release.sizeBytes, val speed:Long=0) : UpdateState
+    data class Downloading(val release: UpdateRelease, val progress: Int? = null, val bytes:Long=0, val total:Long?=release.sizeBytes, val speed:Long=0, val route: DownloadRoute = DownloadRoute.AUTO) : UpdateState
     data class Ready(val apk: CachedUpdate) : UpdateState
     data class Permission(val apk: CachedUpdate) : UpdateState
     data class External(val apk: CachedUpdate, val installing: Boolean) : UpdateState
@@ -168,13 +168,14 @@ internal class AppUpdateViewModel @JvmOverloads constructor(private val app: App
         }
     }
 
-    fun download(release: UpdateRelease) {
-        if ((mutableState.value as? UpdateState.Offer)?.release != release) return
+    fun download(release: UpdateRelease, route: DownloadRoute = DownloadRoute.AUTO) {
+        val offer = mutableState.value as? UpdateState.Offer ?: return
+        if (offer.release != release) return
         mutableState.value = UpdateState.Downloading(release)
         downloadJob = viewModelScope.launch {
             try {
                 // Signed download links expire. Refresh before each attempt, including retries.
-                val latest = source.check(currentVersion)
+                val latest = if (!offer.failed && release.mirrorUrl() != null) release else source.check(currentVersion)
                 if(!isActive) return@launch
                 if (latest == null) {
                     mutableState.value = UpdateState.Status("当前已是最新版本 v${BuildConfig.VERSION_NAME}")
@@ -184,7 +185,12 @@ internal class AppUpdateViewModel @JvmOverloads constructor(private val app: App
                     mutableState.value = UpdateState.Offer(latest)
                     return@launch
                 }
-                val apk = files.download(latest) { percent,bytes,total,speed ->
+                val apk = files.download(latest, route, { active ->
+                    mutableState.update { previous ->
+                        if (isActive && previous is UpdateState.Downloading && previous.release == release)
+                            UpdateState.Downloading(release, route = active) else previous
+                    }
+                }) { percent,bytes,total,speed ->
                     mutableState.update { previous ->
                         if (isActive && previous is UpdateState.Downloading && previous.release == release) {
                             previous.copy(progress = percent,bytes=bytes,total=total,speed=speed)

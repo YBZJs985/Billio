@@ -17,7 +17,8 @@ internal data class UpdateReleaseInfo(
     val sizeBytes: Long?,
     val required: Boolean,
     val channel: UpdateChannel = UpdateChannel.PUBLIC_GITHUB,
-    val releasePage: String? = null
+    val releasePage: String? = null,
+    val sha256: String? = null
 )
 
 internal typealias UpdateRelease = UpdateReleaseInfo
@@ -107,7 +108,9 @@ internal fun parseGithub(json: JSONObject, current: Long, name: String): UpdateR
     val page = json.optString("html_url").takeIf { it.isNotBlank() }?.let { githubUrl(it).toString() }
     return UpdateRelease(build ?: 0L, tag.removePrefix("v"), notes.trim().take(6000),
         githubUrl(apk.getString("browser_download_url")), apk.optLong("size").takeIf { it > 0 },
-        false, releasePage = page)
+        false, releasePage = page, sha256 = apk.optString("digest").takeIf {
+            it.matches(Regex("sha256:[0-9a-fA-F]{64}"))
+        }?.substringAfter(':')?.lowercase())
 }
 
 internal class PgyerProxyUpdateSource(private val endpoint: String, private val password: String) : UpdateSource {

@@ -80,14 +80,16 @@ internal fun AppUpdateHost(model: AppUpdateViewModel, content: @Composable () ->
         val loading=page as? UpdateState.Downloading
         val failed=(page as? UpdateState.Offer)?.failed==true
         val permission=page is UpdateState.Permission
+        var route by androidx.compose.runtime.saveable.rememberSaveable(release?.versionCode) { mutableStateOf(DownloadRoute.AUTO) }
         UpgradeCard(release?.versionName ?: cached!!.versionName,release?.sizeBytes ?: cached?.file?.length(),
             release?.notes.orEmpty(),loading,required,failed,permission,cached!=null,
             (page as? UpdateState.InstallRetry)?.message,
             onClose={ if(loading!=null) model.cancelDownload() else model.dismiss() },
             onSkip=model::skip, pageUrl=release?.releasePage,
-            beta=release?.channel == UpdateChannel.BETA_PGYER) {
+            beta=release?.channel == UpdateChannel.BETA_PGYER,
+            route=route.takeIf { release?.mirrorUrl()!=null }, onRoute={ route=it }) {
             when(page) {
-                is UpdateState.Offer -> model.download(page.release)
+                is UpdateState.Offer -> model.download(page.release, route)
                 is UpdateState.Permission -> model.openPermission(page.apk,settings::launch)
                 is UpdateState.Ready -> model.prepareInstaller(page.apk,installer::launch)
                 is UpdateState.InstallRetry -> model.retryInstall(page.apk)
@@ -129,7 +131,8 @@ private fun mb(n:Long)=String.format(Locale.ROOT,"%.1f",n/1_000_000.0)
 @Composable
 internal fun UpgradeCard(version:String,size:Long?,notes:String,loading:UpdateState.Downloading?,
     required:Boolean,failed:Boolean,permission:Boolean,installed:Boolean,error:String?,
-    onClose:()->Unit,onSkip:()->Unit,pageUrl:String?=null,beta:Boolean=false,onPrimary:()->Unit) {
+    onClose:()->Unit,onSkip:()->Unit,pageUrl:String?=null,beta:Boolean=false,
+    route:DownloadRoute?=null,onRoute:(DownloadRoute)->Unit={},onPrimary:()->Unit) {
     Dialog(onDismissRequest=onClose,properties=DialogProperties(!required,!required,usePlatformDefaultWidth=false)) {
         val view=LocalView.current
         SideEffect { (view.parent as? DialogWindowProvider)?.window?.setDimAmount(.38f) }
@@ -175,7 +178,7 @@ internal fun UpgradeCard(version:String,size:Long?,notes:String,loading:UpdateSt
                     val scroll=rememberScrollState()
                     val fade by animateFloatAsState(if(loading==null) 1f else .58f,tween(U.duration),label="notes")
                     Box(Modifier.fillMaxWidth().graphicsLayer { alpha=fade }) {
-                        Column(Modifier.heightIn(max=(height-310.dp).coerceIn(80.dp,300.dp)).verticalScroll(scroll),
+                        Column(Modifier.heightIn(max=(height-(if (route==null) 310.dp else 366.dp)).coerceIn(80.dp,300.dp)).verticalScroll(scroll),
                             verticalArrangement=Arrangement.spacedBy(5.dp)) {
                             notes.lineSequence().map { it.trim().trimStart('•','-','·',' ') }.filter { it.isNotBlank() }.forEach { item ->
                                 Row {
@@ -197,6 +200,20 @@ internal fun UpgradeCard(version:String,size:Long?,notes:String,loading:UpdateSt
                             Box(Modifier.align(if(top) Alignment.TopCenter else Alignment.BottomCenter)
                                 .fillMaxWidth().height(if(top) 22.dp else 30.dp).background(fadeBrush))
                         }
+                    }
+                }
+                if (route != null && !installed) {
+                    if (loading == null) {
+                        com.foldledger.app.ui.components.FoldLedgerSegmentedPill(
+                            DownloadRoute.entries.map { it.label }, route.ordinal,
+                            { onRoute(DownloadRoute.entries[it]) }, Modifier.padding(top=12.dp).fillMaxWidth())
+                    } else {
+                        val line = when (loading.route) {
+                            DownloadRoute.AUTO -> "正在选择下载线路"
+                            DownloadRoute.MIRROR -> "加速下载 · GH-Proxy"
+                            DownloadRoute.DIRECT -> "GitHub 直连"
+                        }
+                        Text(line, Modifier.padding(top=12.dp), color=U.light, fontSize=12.sp)
                     }
                 }
                 if(permission) Text("允许安装未知应用后即可继续",Modifier.fillMaxWidth().border(1.dp,U.rule,U.button).padding(12.dp),

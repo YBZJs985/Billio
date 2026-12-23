@@ -52,11 +52,21 @@ internal class UpdateFiles(private val context: Context) {
     private val folder get() = File(context.cacheDir, "updates")
     private val manager get() = context.packageManager
 
-    suspend fun download(release: UpdateRelease, onProgress: (Int?, Long, Long?, Long) -> Unit): CachedUpdate = withContext(Dispatchers.IO) {
+    suspend fun download(release: UpdateRelease, route: DownloadRoute, onRoute: (DownloadRoute) -> Unit,
+        onProgress: (Int?, Long, Long?, Long) -> Unit): CachedUpdate = withContext(Dispatchers.IO) {
+        release.fetchByRoute(route) { active, start ->
+            onRoute(active)
+            downloadFrom(release, start, onProgress)
+        }
+    }
+
+    private suspend fun downloadFrom(release: UpdateRelease, start: URL,
+        onProgress: (Int?, Long, Long?, Long) -> Unit): CachedUpdate = kotlinx.coroutines.coroutineScope {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Unable to create update folder")
         val partial = File.createTempFile("billio-part-", ".apk", folder)
         try {
-            var url = release.downloadUrl
+            var url = start
+            val digest = MessageDigest.getInstance("SHA-256")
             for (hop in 0..MAX_REDIRECTS) {
                 ensureActive()
                 val redirect = withUpdateConnection(url) { connection ->
@@ -65,7 +75,8 @@ internal class UpdateFiles(private val context: Context) {
                             ?: throw IOException("Missing download redirect"))
                         HttpURLConnection.HTTP_OK -> {
                             val contentLength = connection.contentLengthLong.takeIf { it > 0 }
-                            val expected = contentLength ?: release.sizeBytes
+                            val expected = release.sizeBytes ?: contentLength
+                            if (contentLength != null && expected != contentLength) throw IOException("Unexpected APK size")
                             if (expected != null && expected > MAX_APK_BYTES) throw IOException("APK too large")
                             var count = 0L
                             var last = android.os.SystemClock.elapsedRealtime()
@@ -78,7 +89,8 @@ internal class UpdateFiles(private val context: Context) {
                                         val read = input.read(buffer)
                                         if (read < 0) break
                                         count += read
-                                        if (count > MAX_APK_BYTES) throw IOException("APK too large")
+                                        if (count > (expected ?: MAX_APK_BYTES)) throw IOException("APK too large")
+                                        digest.update(buffer, 0, read)
                                         output.write(buffer, 0, read)
                                         val percent = expected?.let { (count * 100 / it).toInt().coerceIn(0, 99) }
                                         val now = android.os.SystemClock.elapsedRealtime()
@@ -103,12 +115,13 @@ internal class UpdateFiles(private val context: Context) {
                     continue
                 }
                 ensureActive()
+                digest.checkApk(release.sha256)
                 val verifiedCode = verify(partial, release.versionCode, release.versionName)
                 ensureActive()
                 val completed = apkFor(verifiedCode)
                 if (!partial.renameTo(completed)) throw IOException("Unable to save APK")
                 onProgress(100,completed.length(),completed.length(),0)
-                return@withContext CachedUpdate(verifiedCode, release.versionName, completed, release.required)
+                return@coroutineScope CachedUpdate(verifiedCode, release.versionName, completed, release.required)
             }
             throw IOException("Too many APK redirects")
         } finally {
