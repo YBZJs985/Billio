@@ -30,14 +30,21 @@ internal object PaymentNoticeParser {
     private val titleHints = setOf("支付", "付款", "支出", "扣款", "交易", "账单", "转账", "红包")
     private val incoming = listOf("闲鱼交易收款", "钱款已打入", "卖出到账", "货款到账", "已入账", "成功收款", "收款成功", "收款到账", "已收款", "已收钱", "收到转账", "向您转账", "向你转账", "转账给您", "转账给你", "已到账", "转账到账",
         "向你付款", "向您付款", "向我付款", "收到红包", "领取红包", "已领取", "领取成功", "抢红包", "转入")
-    private val failure = listOf("支付失败", "付款失败", "交易失败", "转账失败", "发送失败", "红包发送失败",
+    private val failure = listOf("支付失败", "付款失败", "交易失败", "扣款失败", "代扣失败", "未成功", "扣款异常",
+        "转账失败", "发送失败", "红包发送失败",
         "已取消", "取消支付", "取消付款", "支付取消", "付款取消", "已撤销", "交易关闭", "已退款", "退款成功",
         "待支付", "未支付", "支付中", "付款中", "处理中", "等待支付", "待付款", "未完成", "验证码")
     private val nonPayment = listOf("优惠券", "领取优惠", "红包到账", "收入", "退款", "退货", "提现",
-        "借款", "贷款", "还款成功", "还款已成功", "成功还款", "还款提醒", "即将扣款", "自动续费提醒", "余额不足", "理财", "基金")
+        "借款", "贷款", "还款成功", "还款已成功", "成功还款", "还款提醒", "即将", "预计",
+        "待扣款", "待扣", "扣款中", "自动续费提醒", "自动扣款提醒", "扣款提醒",
+        "开通免密", "签约免密", "免密签约", "关闭免密", "已关闭", "取消免密", "取消自动扣款", "解约",
+        "账单已出", "本期账单", "账单金额", "累计", "共支出", "合计", "汇总", "月报", "周报", "限额",
+        "余额不足", "理财", "基金")
     private val successMarkers = listOf("支付成功", "付款成功", "交易成功", "已支付", "已付款", "付款完成",
-        "支出", "扣款成功", "转账成功", "转账完成", "转账已成功", "已转账", "转账已发出", "转账给", "红包已发出", "红包已发送",
+        "支出", "扣款成功", "免密/自动扣款支付", "自动扣款支付", "免密扣款", "已自动扣款",
+        "转账成功", "转账完成", "转账已成功", "已转账", "转账已发出", "转账给", "红包已发出", "红包已发送",
         "已向") + sentPacketMarkers
+    private val autoDebitPaid = Regex("""有一笔[0-9,.]+元的?(?:免密|自动扣款|代扣)""")
     private val packetExcluded = Regex("待领取|未领取|已领完|待收|未到账|将到账|待到账|已退|退还|退回|退款|退钱|返还|撤回|过期|失效|待发|失败|优惠|立减|抵扣|消费红包|商家红包|代金券|活动红包|返现|奖励|广告|抽奖|最高|美元|港元|日元|积分|元起|转账|外币|[$€]")
     private val credited = Regex("^(?:你|您)?(?:已)?(?:收到(?:了)?(?:微信|支付宝|现金|普通|群)?红包|(?:微信|支付宝|现金|普通|群)?红包(?:已到账|已存入零钱|已存入余额|已入账)|(?:领取|抢到)了?[^，。；:：]{0,20}红包.*(?:已到账|已存入零钱|已存入余额))")
     private val packetMoney = Regex("""(?<![0-9.,+-])(?:人民币|[¥￥])?[0-9]+(?:\.[0-9]{1,2})?(?:元|(?<=[0-9])(?![0-9.]))""")
@@ -101,15 +108,21 @@ internal object PaymentNoticeParser {
         return values.mapNotNull { PaymentReceiptRules.parseMinor(it) }.distinct()
     }
 
+    private val excludedMerchantTokens = setOf("支付宝", "微信", "微信支付", "花呗", "借呗", "余额", "余额宝", "零钱", "银行卡")
+    private val dateLikeMerchant = Regex("""\d{2,4}年|\d{1,2}月\d{1,2}[日号]|\d{1,2}[点时分]""")
+
     private fun merchantFrom(source: PaymentSource, text: String): String? {
         val patterns = listOf(
             Regex("""(?:商户|商家|收款方|付款给)[：:\s]([^，。,！!\r\n]{1,40})"""),
             Regex("""(?:向|给)([^，。,！!\s¥￥]{1,30}?)(?:付款|支付|转账)"""),
-            Regex("""在([^，。,！!\r\n]{1,40}?)(?:消费|付款|支付)"""),
+            Regex("""(?<![现存])在([^，。,！!\r\n]{1,40}?)有一笔"""),
+            Regex("""(?<![现存])在([^，。,！!\r\n]{1,40}?)(?:消费|付款|支付)"""),
             Regex("""(?:已支付|付款给)([^，。,！!\s¥￥]{1,30})""")
         )
         val found = patterns.firstNotNullOfOrNull { pattern ->
-            pattern.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.length in 2..40 }
+            pattern.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf {
+                it.length in 2..40 && it !in excludedMerchantTokens && !dateLikeMerchant.containsMatchIn(it)
+            }
         }
         if (found != null && !found.matches(Regex("""[0-9.元人民币]+"""))) return found
         return listOf("美团外卖", "美团", "饿了么", "盒马", "瑞幸咖啡", "星巴克", "滴滴出行", "京东", "淘宝",
@@ -175,7 +188,11 @@ internal object PaymentNoticeParser {
         }
         if (incoming.any { it in combined }) return Result("收款、到账或领取方向，不记为支出")
         if (nonPayment.any { it in combined }) return Result("通知属于非支出或非支付提醒")
-        if (successMarkers.none { it in combined }) return Result("缺少付款或转出成功语义")
+        val compactTitle = compact(title)
+        val titleHasCompleted = listOf("支付成功", "付款成功", "交易成功", "扣款成功").any { it in compactTitle }
+        if (!titleHasCompleted && successMarkers.none { it in packetBody } && !autoDebitPaid.containsMatchIn(packetBody)) {
+            return Result("缺少付款或转出成功语义")
+        }
         val kind = kindOf(combined)
         if (kind == PaymentKind.TRANSFER && listOf("转账成功", "转账完成", "转账已成功", "已转账", "转账已发出", "转账给", "已向", "待对方确认收款").none { it in combined }) {
             return Result("无法确认转账为本人转出")

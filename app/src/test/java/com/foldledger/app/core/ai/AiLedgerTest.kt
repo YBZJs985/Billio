@@ -409,4 +409,69 @@ class AiLedgerTest {
         assertTrue(errorText(429).contains("额度"))
         assertTrue(runCatching { ToolGateway(Transport { _,_ -> throw java.io.IOException("test") }).test(config) }.exceptionOrNull() is Clarify)
     }
+
+    @Test fun cloudCreateTransactionsAllowsGroundedSummaryAndSpacedAmountsAndHidesCloudPromptOnCloudMiss()=runBlocking {
+        val config=AiConfig(key="fixture",auto=true)
+        var capturedPayload: JSONObject?=null
+        fun cloudCreate(raw:String, note:String, amount:String): Turn = runBlocking {
+            val args=JSONObject().put("entries", JSONArray().put(
+                JSONObject().put("direction","EXPENSE").put("note",note).put("amount",amount).put("date",day.toString())
+            ))
+            val client=ToolGateway(Transport { _,body ->
+                capturedPayload=body
+                if(body.getJSONArray("messages").length()==2) tool("create_transactions",args)
+                else response(JSONObject().put("content","记好了。"))
+            })
+            ai=BillioAi(db,{config},client,{now})
+            ai.send(raw)
+        }
+
+        // 1. 自然概括 note="买牙刷" from "买了一个牙刷，花了 72.9"
+        val turn1=cloudCreate("买了一个牙刷，花了 72.9", "买牙刷", "72.9")
+        assertNotNull("应允许基于原话的简短概括 note", turn1.proposal)
+        val systemText=capturedPayload!!.getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue(systemText.contains("note"))
+        val confirmed=requireNotNull(ai.confirm(turn1.proposal!!.id).reply)
+        assertEquals(7290L, active().single { it.id==confirmed.transactionIds.single() }.amountMinor)
+
+        // 2. 带空格金额 "买了一个牙刷，花了 72 块 9" 和 "买牙刷 72 块 9 毛"
+        val turn2=cloudCreate("买了一个牙刷，花了 72 块 9", "买牙刷", "72.9")
+        assertNotNull("应兼容数字与块/元之间的空格", turn2.proposal)
+        val turn3=cloudCreate("买牙刷 72 块 9 毛", "牙刷", "72.9")
+        assertNotNull("应兼容 72 块 9 毛 空格写法", turn3.proposal)
+
+        // 3. 多笔带空格金额不误合并（"早餐 3 块 午饭 28 块" -> 300 与 2800，而非把 28 的 2 吞成 3 块 2）
+        val multiArgs=JSONObject().put("entries", JSONArray()
+            .put(JSONObject().put("direction","EXPENSE").put("note","早餐").put("amount","3").put("date",day.toString()))
+            .put(JSONObject().put("direction","EXPENSE").put("note","午饭").put("amount","28").put("date",day.toString()))
+        )
+        val multiIntent=ToolGateway(Transport { _,_ -> tool("create_transactions",multiArgs) })
+            .translate(config,"早餐 3 块 午饭 28 块",day).intent as Record
+        assertEquals(listOf(300L,2800L), multiIntent.entries.map { it.cents })
+
+        val adjacentSingleDigit=JSONObject().put("entries", JSONArray()
+            .put(JSONObject().put("direction","EXPENSE").put("note","早餐").put("amount","3").put("date",day.toString()))
+            .put(JSONObject().put("direction","EXPENSE").put("note","买水").put("amount","2").put("date",day.toString()))
+        )
+        val adjacentIntent=ToolGateway(Transport { _,_ -> tool("create_transactions",adjacentSingleDigit) })
+            .translate(config,"早餐 3 块 2 块买水",day).intent as Record
+        assertEquals(listOf(300L,200L), adjacentIntent.entries.map { it.cents })
+
+        // 4. 防幻觉：完全编造的 note 或零散拼凑字仍必须拦截，且云端拦截后的回复不再显示「切换到云端模型回复」
+        val hallucinated=cloudCreate("买了一个牙刷，花了 72.9", "星巴克", "72.9")
+        assertNull(hallucinated.proposal)
+        assertNotNull(hallucinated.unclear)
+        val cloudMissReply=requireNotNull(hallucinated.reply)
+        assertEquals("cloud", cloudMissReply.source)
+        assertTrue(cloudMissReply.unrecognized)
+        assertFalse(com.foldledger.app.ui.designpreview.redesign.shouldShowCloudPrompt(null, true, cloudMissReply, "买了一个牙刷，花了 72.9"))
+
+        val cherryPicked=cloudCreate("买了一个牙刷，花了 72.9", "买花", "72.9")
+        assertNull(cherryPicked.proposal)
+        assertNotNull(cherryPicked.unclear)
+
+        val localMiss=cloudMissReply.copy(source="local")
+        assertTrue(com.foldledger.app.ui.designpreview.redesign.shouldShowCloudPrompt(null, true, localMiss, "买了一个牙刷，花了 72.9"))
+        assertFalse(com.foldledger.app.ui.designpreview.redesign.shouldShowCloudPrompt("gemma", true, localMiss, "买了一个牙刷，花了 72.9"))
+    }
 }

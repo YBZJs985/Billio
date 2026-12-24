@@ -129,4 +129,64 @@ class FamilyDebitTest {
         assertTrue(diag.state.value.entries.none { it.step == PaymentStep.NOTICE_TEXT })
         diag.clear()
     }
+
+    @Test fun delegatedSystemPushAllowsAllMonitoredSourcesAndBlocksUnknown() {
+        val alipay = PaymentSource.ALIPAY.packageName
+        val wechat = PaymentSource.WECHAT.packageName
+        assertTrue(PaymentNoticeListener.isTrustedDelegatedSender(alipay, alipay))
+        assertTrue(PaymentNoticeListener.isTrustedDelegatedSender(alipay, "com.xiaomi.xmsf"))
+        assertTrue(PaymentNoticeListener.isTrustedDelegatedSender(wechat, "com.xiaomi.xmsf"))
+        assertTrue(PaymentNoticeListener.isTrustedDelegatedSender(alipay, "com.huawei.android.pushagent"))
+        assertTrue(PaymentNoticeListener.isTrustedDelegatedSender(alipay, "com.hihonor.pushagent"))
+        assertTrue(PaymentNoticeListener.isTrustedDelegatedSender(alipay, "com.heytap.mcs"))
+        assertTrue(PaymentNoticeListener.isTrustedDelegatedSender(alipay, "com.vivo.pushservice"))
+        assertFalse(PaymentNoticeListener.isTrustedDelegatedSender(alipay, "com.example.untrusted"))
+        assertFalse(PaymentNoticeListener.isTrustedDelegatedSender(wechat, "com.example.spoof"))
+    }
+
+    @Test fun alipayAutoDebitAndHuabeiNoticesParseAccurately() {
+        val luckin = read("交易提醒", "你在luckincoffee有一笔11.40元的免密/自动扣款支付，点击领取10个支付宝积分。")
+        assertEquals(1140L, luckin.amountMinor)
+        assertEquals("luckincoffee", luckin.merchant)
+        assertFalse(luckin.manualAmount)
+
+        val autoDebitVariant = read("交易提醒", "你在某咖啡店有一笔18.50元的免密支付，点击查看详情。")
+        assertEquals(1850L, autoDebitVariant.amountMinor)
+        assertEquals("某咖啡店", autoDebitVariant.merchant)
+
+        val simpleExpense = read("交易提醒", "你有一笔35.00元的支出，点此查看详情。")
+        assertEquals(3500L, simpleExpense.amountMinor)
+
+        val huabeiBody = "你有一笔148.00元的支出，点击领取9个支付宝积分。使用花呗支付，确认收货的订单请及时处理。"
+        val huabei = read("交易提醒", huabeiBody)
+        assertEquals(14800L, huabei.amountMinor)
+        assertNull(huabei.merchant)
+        assertEquals("花呗", com.foldledger.app.core.data.assets.paymentChannel(huabeiBody))
+
+        val categories = listOf(
+            com.foldledger.app.core.database.entity.CategoryEntity(id = 1, name = "饮品", type = com.foldledger.app.core.model.TransactionType.EXPENSE, parentId = null, iconKey = "drink", colorToken = "amber", sortOrder = 0, createdAtEpochMs = 1L, updatedAtEpochMs = 1L),
+            com.foldledger.app.core.database.entity.CategoryEntity(id = 2, name = "咖啡", type = com.foldledger.app.core.model.TransactionType.EXPENSE, parentId = 1, iconKey = "coffee", colorToken = "amber", sortOrder = 0, createdAtEpochMs = 1L, updatedAtEpochMs = 1L)
+        )
+        val choice = PaymentCategoryClassifier.suggest(categories, luckin.merchant, PaymentKind.MERCHANT, luckin.merchant.orEmpty())
+        assertEquals(1L, choice.primaryId)
+        assertEquals(2L, choice.childId)
+
+        listOf(
+            "你已开通免密支付，首次消费享10元立减。",
+            "你在luckincoffee即将自动扣款11.40元，请确保余额充足。",
+            "你在luckincoffee的11.40元免密/自动扣款支付失败。",
+            "你在某商户有一笔19.00元的代扣失败。",
+            "你在某商户有一笔11.40元的自动扣款待扣款。",
+            "你已关闭免密扣款，单笔限额200元。",
+            "免密签约成功，单笔限额200元。",
+            "本月共支出1480.00元，点击查看账单明细。"
+        ).forEach { body ->
+            val rejected = read("支出提醒", body)
+            assertNull(body, rejected.amountMinor)
+            assertFalse(body, rejected.manualAmount)
+        }
+        val dated = read("交易提醒", "你在2026年12月24日有一笔35.00元的支出。")
+        assertEquals(3500L, dated.amountMinor)
+        assertNull(dated.merchant)
+    }
 }

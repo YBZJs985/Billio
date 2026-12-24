@@ -313,9 +313,9 @@ internal fun Conversation(f: Flight, container: AppContainer, split: Boolean) {
                                     Avatar(f,last && (!f.responding || f.firstRequest==m.requestId))
                                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(7.dp)) {
                                         Reply(f,container,m,latest?.id,reminders,latestWrites,split)
-                                        if (device==null && last && m.unrecognized && original != null) {
+                                        if (shouldShowCloudPrompt(device, last, m, original)) {
                                             CloudPrompt(cloud) {
-                                                if (cloud) submit(original,true) else setup()
+                                                if (cloud) submit(original!!,true) else setup()
                                             }
                                         }
                                     }
@@ -415,6 +415,9 @@ private val cloudIcon by lazy {
         }
     }
 }
+
+internal fun shouldShowCloudPrompt(device: String?, last: Boolean, message: ChatMessage, original: String?): Boolean =
+    device == null && last && message.unrecognized && message.source != "cloud" && original != null
 
 @Composable
 private fun CloudPrompt(available: Boolean, action: () -> Unit) {

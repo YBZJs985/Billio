@@ -58,7 +58,7 @@ class PaymentNoticeListener : NotificationListenerService() {
         if (source != PaymentSource.WECHAT && source != PaymentSource.ALIPAY && !bank && issuer == null && pkg !in ShoppingReceipt.packages && pkg != IncomeNotice.FISH) {
             if (pkg in MerchantReceipts.apps && diagnostics.capture.accepts(pkg) && connectedAt != 0L &&
                 sbn.user == Process.myUserHandle() && authorized(this) && sbn.postTime >= connectedAt &&
-                (Build.VERSION.SDK_INT < 29 || sbn.opPkg == pkg)) {
+                (Build.VERSION.SDK_INT < 29 || isTrustedDelegatedSender(pkg, sbn.opPkg))) {
                 captureNotice(sbn, "商户支付通知，仅诊断", false, null)
             }
             return
@@ -67,9 +67,9 @@ class PaymentNoticeListener : NotificationListenerService() {
             if (bank && diagnostics.capture.accepts(pkg)) diagnostics.journalNotice("银行卡通知 · 跳过：监听未就绪")
             return
         }
-        // 小米推送代发时 pkg 仍是银行应用、opPkg 为 com.xiaomi.xmsf；仅对白名单银行放行这种代发。
-        val delegated = Build.VERSION.SDK_INT >= 29 && sbn.opPkg != sbn.packageName
-        if (delegated && !(bank && sbn.opPkg == XIAOMI_PUSH_PACKAGE)) {
+        // 厂商系统推送代发时 pkg 仍是目标应用、opPkg 为系统推送服务包名；对所有已监听来源放行系统推送通道。
+        val delegated = Build.VERSION.SDK_INT >= 29 && !isTrustedDelegatedSender(pkg, sbn.opPkg)
+        if (delegated) {
             if (bank && diagnostics.capture.accepts(pkg)) diagnostics.journalNotice("银行卡通知 · 跳过：来源包不一致")
             return
         }
@@ -303,6 +303,18 @@ class PaymentNoticeListener : NotificationListenerService() {
 
     companion object {
         private const val XIAOMI_PUSH_PACKAGE = "com.xiaomi.xmsf"
+        private val SYSTEM_PUSH_PACKAGES = setOf(
+            XIAOMI_PUSH_PACKAGE,
+            "com.huawei.android.pushagent",
+            "com.hihonor.pushagent",
+            "com.heytap.mcs",
+            "com.coloros.mcs",
+            "com.vivo.pushservice",
+            "com.meizu.cloud"
+        )
+
+        internal fun isTrustedDelegatedSender(pkg: String, opPkg: String?): Boolean =
+            opPkg == null || opPkg == pkg || opPkg in SYSTEM_PUSH_PACKAGES
 
         internal fun authorized(context: Context): Boolean = if (Build.VERSION.SDK_INT >= 27) {
             context.getSystemService(NotificationManager::class.java)

@@ -31,7 +31,7 @@ val billioSigningAlias = signingProperties.getProperty("keyAlias")
 val billioStorePassword = signingProperties.getProperty("storePassword")
 val billioKeyPassword = signingProperties.getProperty("keyPassword")
 val billioCertificateSha256 = "E31F1C79B6F62FA5063F76C9ADF9552415E9EB8ABA6C72EE53CA024D8C22FA4E"
-val officialVersion = 112
+val officialVersion = 113
 // Builds 95 and 96 are maintenance updates to 0.1.94; build 97 introduces 0.1.95. Update checks use the monotonic versionCode.
 val buildVersion = providers.gradleProperty("billioReleaseTestVersionCode").orNull?.let {
     require(it == (officialVersion - 1).toString()) { "测试发行版本仅允许比正式版本低一级。" }
@@ -100,6 +100,7 @@ android {
             99 -> "0.1.97"
             100, 101, 102, 103, 104, 105, 106, 107 -> "0.1.98"
             108, 109, 110, 111, 112 -> "0.1.99"
+            113 -> "0.1.100"
             else -> "0.1.$buildVersion"
         }
         buildConfigField("String", "GIT_COMMIT", "\"${buildCommit.get()}\"")
