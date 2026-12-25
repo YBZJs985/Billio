@@ -1,18 +1,9 @@
 package com.foldledger.app.ui.ledger
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,11 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import com.foldledger.app.core.designsystem.FoldLedgerColors
@@ -60,19 +48,14 @@ import com.foldledger.app.ui.components.flScrollEdgeEffect
 import com.foldledger.app.ui.components.settingsSurface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import com.foldledger.app.core.adaptive.AdaptiveLayoutSpec
 import com.foldledger.app.core.data.CategoryDeleteImpact
 import com.foldledger.app.core.designsystem.CategoryIconSlot
@@ -153,21 +136,19 @@ internal fun CategoryManagementSection(
     var showTemplateConfirm by rememberSaveable { mutableStateOf(false) }
 
     val sourceList = if (activeType == TransactionType.EXPENSE) expenseCategories else incomeCategories
-    var localPrimaryList by remember(sourceList, isSortMode) { mutableStateOf(sourceList) }
-    val displayPrimaryList = if (isSortMode) localPrimaryList else sourceList
+    val displayPrimaryList = sourceList
 
     var selectedDualPrimaryId by rememberSaveable(activeType) {
         mutableStateOf(initialExpandedPrimaryId ?: sourceList.firstOrNull()?.id)
     }
+    var subSortPrimaryId by rememberSaveable(activeType) { mutableStateOf<Long?>(null) }
     val activeDualPrimary = displayPrimaryList.firstOrNull { it.id == selectedDualPrimaryId }
         ?: displayPrimaryList.firstOrNull()
+    val subSortPrimary = displayPrimaryList.firstOrNull { it.id == subSortPrimaryId && it.subCategories.isNotEmpty() }
 
     val leftListState = rememberSaveable(activeType, saver = LazyListState.Saver) {
         LazyListState()
     }
-    var draggingPrimaryId by remember { mutableStateOf<Long?>(null) }
-    var primaryDragOffsetPx by remember { mutableFloatStateOf(0f) }
-    var primaryRowHeightPx by remember { mutableFloatStateOf(0f) }
 
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth()
@@ -206,8 +187,7 @@ internal fun CategoryManagementSection(
                         onSelect = { idx ->
                             activeType = if (idx == 0) TransactionType.EXPENSE else TransactionType.INCOME
                             expandedPrimaryId = null
-                            draggingPrimaryId = null
-                            primaryDragOffsetPx = 0f
+                            subSortPrimaryId = null
                         },
                         modifier = Modifier.width(120.dp),
                         height = Workspace.ToolbarHeight
@@ -233,8 +213,8 @@ internal fun CategoryManagementSection(
                     text = if (isSortMode) "完成" else "排序",
                     onClick = {
                         isSortMode = !isSortMode
-                        draggingPrimaryId = null
-                        primaryDragOffsetPx = 0f
+                        expandedPrimaryId = null
+                        subSortPrimaryId = null
                     },
                     modifier = Modifier.testTag("category_sort_mode_toggle"),
                     emphasized = isSortMode
@@ -249,9 +229,6 @@ internal fun CategoryManagementSection(
                 }
             }
 
-            val currentPrimaryListState by rememberUpdatedState(localPrimaryList)
-            val currentRowHeightState by rememberUpdatedState(primaryRowHeightPx)
-
             if (isDualLayout) {
                 Row(
                     modifier = (if (useBoundedDualPane) Modifier.weight(1f) else Modifier.height(480.dp))
@@ -260,122 +237,74 @@ internal fun CategoryManagementSection(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    LazyColumn(
-                        state = leftListState,
-                        modifier = Modifier
-                            .weight(0.38f)
-                            .fillMaxHeight()
-                            .flScrollEdgeEffect(leftListState, sides = FLScrollEdgeSides.BottomOnly)
-                            .testTag("category_dual_left_list"),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 12.dp)
-                    ) {
-                        itemsIndexed(
-                            items = displayPrimaryList,
-                            key = { _, cat -> cat.id }
-                        ) { index, cat ->
-                            val iconKey = cat.iconKeyOverride ?: cat.icon.name.lowercase()
-                            val isSelected = activeDualPrimary?.id == cat.id
-                            val isDragging = isSortMode && draggingPrimaryId == cat.id
-                            val rowSource = remember(cat.id) { MutableInteractionSource() }
-
-                            Row(
+                    if (isSortMode) {
+                        key(activeType) {
+                            CategoryPrimaryOrderList(
+                                categories = displayPrimaryList,
+                                selectedId = activeDualPrimary?.id,
+                                rowTestTagPrefix = "category_dual_primary_",
+                                onRowClick = { cat -> selectedDualPrimaryId = cat.id },
+                                onReorder = onReorderCategories,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(
-                                        if (!reduceMotion && draggingPrimaryId == null) Modifier.animateItem() else Modifier
-                                    )
-                                    .zIndex(if (isDragging) 10f else 0f)
-                                    .graphicsLayer { translationY = if (isDragging) primaryDragOffsetPx else 0f }
-                                    .onSizeChanged { if (it.height > 0) primaryRowHeightPx = it.height.toFloat() }
-                                    .clip(Workspace.ControlShape)
-                                    .background(
-                                        when {
-                                            isDragging || isSelected -> FoldLedgerColors.WarmSelectedWash
-                                            else -> Color.Transparent
-                                        }
-                                    )
-                                    .clickable(rowSource, indication = null, role = Role.Tab) {
-                                        selectedDualPrimaryId = cat.id
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp)
-                                    .testTag("category_dual_primary_${cat.id}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
+                                    .weight(0.38f)
+                                    .fillMaxHeight()
+                                    .testTag("category_dual_left_list")
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            state = leftListState,
+                            modifier = Modifier
+                                .weight(0.38f)
+                                .fillMaxHeight()
+                                .flScrollEdgeEffect(leftListState, sides = FLScrollEdgeSides.BottomOnly)
+                                .testTag("category_dual_left_list"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 12.dp)
+                        ) {
+                            itemsIndexed(
+                                items = displayPrimaryList,
+                                key = { _, cat -> cat.id }
+                            ) { _, cat ->
+                                val iconKey = cat.iconKeyOverride ?: cat.icon.name.lowercase()
+                                val isSelected = activeDualPrimary?.id == cat.id
+                                val rowSource = remember(cat.id) { MutableInteractionSource() }
+
                                 Row(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(if (!reduceMotion) Modifier.animateItem() else Modifier)
+                                        .clip(Workspace.ControlShape)
+                                        .background(if (isSelected) FoldLedgerColors.WarmSelectedWash else Color.Transparent)
+                                        .clickable(rowSource, indication = null, role = Role.Tab) {
+                                            selectedDualPrimaryId = cat.id
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                                        .testTag("category_dual_primary_${cat.id}"),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    CategoryIconView(
-                                        iconKey = iconKey,
-                                        slot = CategoryIconSlot.SUB_CATEGORY,
-                                        categoryLabel = cat.name
-                                    )
-                                    Text(
-                                        text = cat.name,
-                                        style = TextStyle(fontFamily = fonts.sans, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = RedesignTokens.InkPrimary),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${cat.subCategories.size}",
-                                        style = TextStyle(fontFamily = fonts.numeric, fontSize = 11.sp, color = RedesignTokens.InkMuted)
-                                    )
-                                }
-                                if (isSortMode) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        CategoryReorderArrowButton(up = true, enabled = index > 0) {
-                                            val moved = swapOrderItems(currentPrimaryListState, index, index - 1)
-                                            localPrimaryList = moved
-                                            onReorderCategories(moved.map { it.id })
-                                        }
-                                        CategoryReorderArrowButton(up = false, enabled = index < displayPrimaryList.lastIndex) {
-                                            val moved = swapOrderItems(currentPrimaryListState, index, index + 1)
-                                            localPrimaryList = moved
-                                            onReorderCategories(moved.map { it.id })
-                                        }
-                                        CategoryDragHandleGrip(
-                                            modifier = Modifier
-                                                .testTag("category_drag_handle_${cat.id}")
-                                                .pointerInput(cat.id) {
-                                                    detectDragGestures(
-                                                        onDragStart = {
-                                                            draggingPrimaryId = cat.id
-                                                            primaryDragOffsetPx = 0f
-                                                        },
-                                                        onDrag = { change, dragAmount ->
-                                                            change.consume()
-                                                            primaryDragOffsetPx += dragAmount.y
-                                                            val stepPx = currentRowHeightState.coerceAtLeast(90f)
-                                                            val curList = currentPrimaryListState
-                                                            val curIdx = curList.indexOfFirst { it.id == cat.id }
-                                                            if (curIdx >= 0) {
-                                                                if (primaryDragOffsetPx > stepPx * 0.6f && curIdx < curList.lastIndex) {
-                                                                    localPrimaryList = swapOrderItems(curList, curIdx, curIdx + 1)
-                                                                    primaryDragOffsetPx -= stepPx
-                                                                } else if (primaryDragOffsetPx < -stepPx * 0.6f && curIdx > 0) {
-                                                                    localPrimaryList = swapOrderItems(curList, curIdx, curIdx - 1)
-                                                                    primaryDragOffsetPx += stepPx
-                                                                }
-                                                            }
-                                                        },
-                                                        onDragEnd = {
-                                                            draggingPrimaryId = null
-                                                            primaryDragOffsetPx = 0f
-                                                            onReorderCategories(currentPrimaryListState.map { it.id })
-                                                        },
-                                                        onDragCancel = {
-                                                            draggingPrimaryId = null
-                                                            primaryDragOffsetPx = 0f
-                                                            onReorderCategories(currentPrimaryListState.map { it.id })
-                                                        }
-                                                    )
-                                                }
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        CategoryIconView(
+                                            iconKey = iconKey,
+                                            slot = CategoryIconSlot.SUB_CATEGORY,
+                                            categoryLabel = cat.name
+                                        )
+                                        Text(
+                                            text = cat.name,
+                                            style = TextStyle(fontFamily = fonts.sans, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = RedesignTokens.InkPrimary),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${cat.subCategories.size}",
+                                            style = TextStyle(fontFamily = fonts.numeric, fontSize = 11.sp, color = RedesignTokens.InkMuted)
                                         )
                                     }
-                                } else {
                                     PrimaryMoreMenuButton(
                                         categoryName = cat.name,
                                         canDelete = displayPrimaryList.size > 1,
@@ -489,6 +418,83 @@ internal fun CategoryManagementSection(
                         }
                     }
                 }
+            } else if (isSortMode) {
+                if (subSortPrimary != null) {
+                    val backSource = remember(subSortPrimary.id) { MutableInteractionSource() }
+                    val subParentIcon = subSortPrimary.iconKeyOverride ?: subSortPrimary.icon.name.lowercase()
+                    Column(
+                        modifier = if (useScrollableSinglePane) {
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(Workspace.ControlShape)
+                                .clickable(backSource, indication = null, role = Role.Button) {
+                                    subSortPrimaryId = null
+                                }
+                                .padding(horizontal = 6.dp, vertical = 8.dp)
+                                .testTag("category_sub_sort_back"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = previewIcon(PreviewIconKey.CHEVRON_RIGHT),
+                                contentDescription = "返回一级分类排序",
+                                tint = RedesignTokens.InkSecondary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer { rotationZ = 180f }
+                            )
+                            CategoryIconView(
+                                iconKey = subParentIcon,
+                                slot = CategoryIconSlot.SUB_CATEGORY,
+                                categoryLabel = subSortPrimary.name,
+                                iconSizeOverride = 24.dp
+                            )
+                            Text(
+                                text = subSortPrimary.name,
+                                style = TextStyle(
+                                    fontFamily = fonts.sans,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = FoldLedgerColors.WarmInk
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        SortableSubCategoryList(
+                            parent = subSortPrimary,
+                            onReorderSubCategories = onReorderCategories
+                        )
+                    }
+                } else {
+                    key(activeType) {
+                        CategoryPrimaryOrderList(
+                            categories = displayPrimaryList,
+                            rowTestTagPrefix = "category_primary_card_",
+                            useExternalScroll = !useScrollableSinglePane,
+                            showSubArrow = true,
+                            canClickRow = { it.subCategories.isNotEmpty() },
+                            onRowClick = { cat ->
+                                if (cat.subCategories.isNotEmpty()) {
+                                    subSortPrimaryId = cat.id
+                                }
+                            },
+                            onReorder = onReorderCategories,
+                            modifier = if (useScrollableSinglePane) {
+                                Modifier.weight(1f).fillMaxWidth()
+                            } else {
+                                Modifier.fillMaxWidth()
+                            }
+                        )
+                    }
+                }
             } else {
                 val singlePaneScroll = rememberScrollState()
                 Column(
@@ -505,34 +511,12 @@ internal fun CategoryManagementSection(
                 displayPrimaryList.forEachIndexed { index, cat ->
                     val iconKey = cat.iconKeyOverride ?: cat.icon.name.lowercase()
                     val isExpanded = expandedPrimaryId == cat.id
-                    val isDragging = isSortMode && draggingPrimaryId == cat.id
                     val nextExpanded = displayPrimaryList.getOrNull(index + 1)?.id == expandedPrimaryId
-                    val targetContainerColor = if (isDragging) FoldLedgerColors.WarmSelectedWash else Color.Transparent
                     val colorMs = if (reduceMotion) 0 else FoldLedgerMotion.MICRO_MS
-                    val containerColor by animateColorAsState(
-                        targetValue = targetContainerColor,
-                        animationSpec = FoldLedgerMotion.settle(colorMs),
-                        label = "cat_parent_container_bg"
-                    )
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .zIndex(if (isDragging) 10f else 0f)
-                            .graphicsLayer { translationY = if (isDragging) primaryDragOffsetPx else 0f }
-                            .onSizeChanged { size ->
-                                if (size.height > 0 && !isExpanded) {
-                                    primaryRowHeightPx = size.height.toFloat()
-                                }
-                            }
-                            .then(
-                                if (isDragging) Modifier
-                                    .padding(vertical = 4.dp)
-                                    .clip(Workspace.NestedOuterShape)
-                                    .background(containerColor)
-                                    .border(Workspace.BorderHairline, FoldLedgerColors.WarmLineFocused, Workspace.NestedOuterShape)
-                                else Modifier
-                            )
                             .testTag("category_primary_card_${cat.id}")
                     ) {
                         Row(
@@ -586,93 +570,28 @@ internal fun CategoryManagementSection(
                                 )
                             }
 
-                            if (isSortMode) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    CategoryReorderArrowButton(
-                                        up = true,
-                                        enabled = index > 0,
-                                        onClick = {
-                                            val moved = swapOrderItems(currentPrimaryListState, index, index - 1)
-                                            localPrimaryList = moved
-                                            onReorderCategories(moved.map { it.id })
-                                        }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "${cat.subCategories.size}",
+                                    style = TextStyle(
+                                        fontFamily = fonts.numeric,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.5.sp,
+                                        color = RedesignTokens.InkMuted,
+                                        fontFeatureSettings = "tnum"
                                     )
-                                    CategoryReorderArrowButton(
-                                        up = false,
-                                        enabled = index < displayPrimaryList.lastIndex,
-                                        onClick = {
-                                            val moved = swapOrderItems(currentPrimaryListState, index, index + 1)
-                                            localPrimaryList = moved
-                                            onReorderCategories(moved.map { it.id })
-                                        }
-                                    )
-                                    CategoryDragHandleGrip(
-                                        modifier = Modifier
-                                            .testTag("category_drag_handle_${cat.id}")
-                                            .pointerInput(cat.id) {
-                                                detectDragGestures(
-                                                    onDragStart = {
-                                                        expandedPrimaryId = null
-                                                        draggingPrimaryId = cat.id
-                                                        primaryDragOffsetPx = 0f
-                                                    },
-                                                    onDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        primaryDragOffsetPx += dragAmount.y
-                                                        val stepPx = currentRowHeightState.coerceAtLeast(110f)
-                                                        val curList = currentPrimaryListState
-                                                        val curIdx = curList.indexOfFirst { it.id == cat.id }
-                                                        if (curIdx >= 0) {
-                                                            if (primaryDragOffsetPx > stepPx * 0.6f && curIdx < curList.lastIndex) {
-                                                                localPrimaryList = swapOrderItems(curList, curIdx, curIdx + 1)
-                                                                primaryDragOffsetPx -= stepPx
-                                                            } else if (primaryDragOffsetPx < -stepPx * 0.6f && curIdx > 0) {
-                                                                localPrimaryList = swapOrderItems(curList, curIdx, curIdx - 1)
-                                                                primaryDragOffsetPx += stepPx
-                                                            }
-                                                        }
-                                                    },
-                                                    onDragEnd = {
-                                                        draggingPrimaryId = null
-                                                        primaryDragOffsetPx = 0f
-                                                        onReorderCategories(currentPrimaryListState.map { it.id })
-                                                    },
-                                                    onDragCancel = {
-                                                        draggingPrimaryId = null
-                                                        primaryDragOffsetPx = 0f
-                                                        onReorderCategories(currentPrimaryListState.map { it.id })
-                                                    }
-                                                )
-                                            }
-                                    )
-                                }
-                            } else {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "${cat.subCategories.size}",
-                                        style = TextStyle(
-                                            fontFamily = fonts.numeric,
-                                            fontWeight = FontWeight.Medium,
-                                            fontSize = 11.5.sp,
-                                            color = RedesignTokens.InkMuted,
-                                            fontFeatureSettings = "tnum"
-                                        )
-                                    )
-                                    PrimaryMoreMenuButton(
-                                        categoryName = cat.name,
-                                        canDelete = displayPrimaryList.size > 1,
-                                        onEdit = { editDialog = CategoryEditDialogState.EditPrimary(cat) },
-                                        onAddSub = { editDialog = CategoryEditDialogState.CreateSub(activeType, cat) },
-                                        onDelete = { deleteDialog = CategoryDeleteDialogState.DeletePrimary(activeType, cat) },
-                                        modifier = Modifier.testTag("category_primary_more_${cat.id}")
-                                    )
-                                }
+                                )
+                                PrimaryMoreMenuButton(
+                                    categoryName = cat.name,
+                                    canDelete = displayPrimaryList.size > 1,
+                                    onEdit = { editDialog = CategoryEditDialogState.EditPrimary(cat) },
+                                    onAddSub = { editDialog = CategoryEditDialogState.CreateSub(activeType, cat) },
+                                    onDelete = { deleteDialog = CategoryDeleteDialogState.DeletePrimary(activeType, cat) },
+                                    modifier = Modifier.testTag("category_primary_more_${cat.id}")
+                                )
                             }
                         }
 
@@ -690,32 +609,24 @@ internal fun CategoryManagementSection(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-
                                         .padding(horizontal = 10.dp, vertical = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    if (isSortMode) {
-                                        SortableSubCategoryList(
-                                            parent = cat,
-                                            onReorderSubCategories = onReorderCategories
-                                        )
-                                    } else {
-                                        SubCategoryAdaptiveGrid(
-                                            parent = cat,
-                                            columns = gridColumns,
-                                            onSubClick = { subId, subName, subIcon ->
-                                                subQuickAction = SubQuickActionState(cat, subId, subName, subIcon)
-                                            },
-                                            onAddSubClick = {
-                                                editDialog = CategoryEditDialogState.CreateSub(activeType, cat)
-                                            }
-                                        )
-                                    }
+                                    SubCategoryAdaptiveGrid(
+                                        parent = cat,
+                                        columns = gridColumns,
+                                        onSubClick = { subId, subName, subIcon ->
+                                            subQuickAction = SubQuickActionState(cat, subId, subName, subIcon)
+                                        },
+                                        onAddSubClick = {
+                                            editDialog = CategoryEditDialogState.CreateSub(activeType, cat)
+                                        }
+                                    )
                                 }
                             }
                         }
                     }
-                    if (!isExpanded && !nextExpanded && !isDragging && index < displayPrimaryList.lastIndex) {
+                    if (!isExpanded && !nextExpanded && index < displayPrimaryList.lastIndex) {
                         HorizontalDivider(
                             thickness = Workspace.DividerThickness,
                             color = FoldLedgerColors.WarmLine,

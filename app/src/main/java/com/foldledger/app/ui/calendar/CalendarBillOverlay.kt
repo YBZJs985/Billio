@@ -120,11 +120,17 @@ internal fun CalendarBillOverlay(
     onSelectDate: (LocalDate) -> Unit,
     onSelectTransaction: (PreviewTransaction) -> Unit,
     onClose: () -> Unit,
+    onOpenStartDay: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDual = spec.isDualPane
     val isMediumPortrait = spec.layoutMode == AppLayoutMode.MEDIUM_PORTRAIT
     val rowCount = (snapshot.cells.size / 7).coerceAtLeast(5)
+    val cycleSpan = com.foldledger.app.core.model.BillingMonthCycle.compactSpanLabel(
+        snapshot.yearMonth.toJavaYearMonth(),
+        snapshot.cycleStartDay
+    )
+    val stripMonthLabel = if (cycleSpan == null) snapshot.yearMonth.monthText else "${snapshot.yearMonth.monthText} · $cycleSpan"
 
     if (isDual) {
         val cutoutInfo = LocalDisplayCutoutInfo.current
@@ -177,12 +183,14 @@ internal fun CalendarBillOverlay(
                         headerClearance = leftClearance,
                         showTodayJump = snapshot.selectedDate != LocalDate.now(),
                         onJumpToday = { onSelectDate(LocalDate.now()) },
+                        cycleStartDay = snapshot.cycleStartDay,
+                        onOpenStartDay = onOpenStartDay,
                         onPrevMonth = { onShiftMonth(-1) },
                         onNextMonth = { onShiftMonth(1) },
                         onClose = onClose
                     )
                     CalendarCompactMonthStrip(
-                        monthLabel = snapshot.yearMonth.monthText,
+                        monthLabel = stripMonthLabel,
                         expenseMinor = monthlyExpenseMinor,
                         incomeMinor = monthlyIncomeMinor
                     )
@@ -259,6 +267,8 @@ internal fun CalendarBillOverlay(
                 headerClearance = topCutoutClearance,
                 showTodayJump = snapshot.selectedDate != LocalDate.now(),
                 onJumpToday = { onSelectDate(LocalDate.now()) },
+                cycleStartDay = snapshot.cycleStartDay,
+                onOpenStartDay = onOpenStartDay,
                 onPrevMonth = { onShiftMonth(-1) },
                 onNextMonth = { onShiftMonth(1) },
                 onClose = onClose
@@ -270,7 +280,7 @@ internal fun CalendarBillOverlay(
                     horizontalArrangement = Arrangement.spacedBy(RedesignSpacing.PaneGutter)
                 ) {
                     CalendarSummaryPillCard(
-                        title = if (com.foldledger.app.ui.ledger.LocalMonthNetExpense.current != null) "${snapshot.yearMonth.monthText}净收支" else "${snapshot.yearMonth.monthText}收支",
+                        title = if (com.foldledger.app.ui.ledger.LocalMonthNetExpense.current != null) "${stripMonthLabel}净收支" else "${stripMonthLabel}收支",
                         expenseMinor = monthlyExpenseMinor,
                         incomeMinor = monthlyIncomeMinor,
                         modifier = Modifier.weight(1f)
@@ -284,7 +294,7 @@ internal fun CalendarBillOverlay(
                 }
             } else {
                 CalendarCompactMonthStrip(
-                    monthLabel = snapshot.yearMonth.monthText,
+                    monthLabel = stripMonthLabel,
                     expenseMinor = monthlyExpenseMinor,
                     incomeMinor = monthlyIncomeMinor
                 )
@@ -367,110 +377,163 @@ private fun CalendarHeaderBar(
     headerClearance: LocalizedCutoutClearance,
     showTodayJump: Boolean = false,
     onJumpToday: () -> Unit = {},
+    cycleStartDay: Int = 1,
+    onOpenStartDay: (() -> Unit)? = null,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onClose: () -> Unit
 ) {
     val fonts = LocalPreviewFontSet.current
-    Row(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = headerClearance.startDp.dp, end = headerClearance.endDp.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(start = headerClearance.startDp.dp, end = headerClearance.endDp.dp)
     ) {
+        val compactBar = maxWidth < 370.dp
+        val arrowSize = if (compactBar) 30.dp else 36.dp
+        val arrowPad = if (compactBar) 6.dp else 9.dp
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            RedesignCircleIconButton(
-                iconKey = PreviewIconKey.CHEVRON_LEFT,
-                contentDescription = "返回账单",
-                onClick = onClose,
-                visualSize = 34.dp,
-                hitSize = 44.dp
-            )
-            Text(
-                text = "日历",
-                style = TextStyle(
-                    fontFamily = fonts.sans,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = RedesignTokens.InkPrimary
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (compactBar) 4.dp else 8.dp)
+            ) {
+                RedesignCircleIconButton(
+                    iconKey = PreviewIconKey.CHEVRON_LEFT,
+                    contentDescription = "返回账单",
+                    onClick = onClose,
+                    visualSize = if (compactBar) 32.dp else 34.dp,
+                    hitSize = if (compactBar) 38.dp else 44.dp
                 )
-            )
-            if (showTodayJump) {
-                val todaySrc = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .foldTactilePress(todaySrc)
-                        .clip(CircleShape)
-                        .background(FoldLedgerColors.AccentYellowSoft)
-                        .border(FoldLedgerWorkspaceTokens.BorderHairline, FoldLedgerColors.AccentYellow, CircleShape)
-                        .foldInteractionLayer(todaySrc, outline = CircleShape)
-                        .clickable(todaySrc, indication = null, role = Role.Button, onClick = onJumpToday)
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                        .testTag("calendar_jump_today")
-                ) {
-                    Text("今", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = RedesignTokens.InkPrimary)
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .foldLedgerControlShadow(22.dp)
-                .softGlass(CircleShape)
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            val prevMonthSource = remember { MutableInteractionSource() }
-            Icon(
-                imageVector = previewIcon(PreviewIconKey.CHEVRON_LEFT),
-                contentDescription = "上个月",
-                tint = RedesignTokens.InkPrimary,
-                modifier = Modifier
-                    .size(36.dp)
-                    .foldTactilePress(prevMonthSource, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE)
-                    .clip(CircleShape)
-                    .foldInteractionLayer(prevMonthSource)
-                    .clickable(prevMonthSource, indication = null, role = Role.Button, onClick = onPrevMonth)
-                    .padding(9.dp)
-            )
-            val pickerAvailable = LocalMonthPickerSelection.current != null
-            val monthSource = remember { MutableInteractionSource() }
-            FoldLedgerMonthPickerAnchor(onClick = {}) { openPicker ->
                 Text(
-                    text = monthTitle,
-                    modifier = Modifier
-                        .foldTactilePress(monthSource, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE, enabled = pickerAvailable)
-                        .clip(RoundedCornerShape(FoldLedgerWorkspaceTokens.ControlRadius))
-                        .foldInteractionLayer(monthSource, pickerAvailable)
-                        .clickable(monthSource, indication = null, enabled = pickerAvailable, onClickLabel = "切换月份", role = Role.Button, onClick = openPicker)
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    text = "日历",
+                    maxLines = 1,
+                    softWrap = false,
                     style = TextStyle(
-                        fontFamily = fonts.numeric,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        color = RedesignTokens.InkPrimary,
-                        fontFeatureSettings = "tnum"
+                        fontFamily = fonts.sans,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (compactBar) 16.sp else 18.sp,
+                        color = RedesignTokens.InkPrimary
                     )
                 )
+                if (showTodayJump) {
+                    val todaySrc = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .foldTactilePress(todaySrc)
+                            .clip(CircleShape)
+                            .background(FoldLedgerColors.AccentYellowSoft)
+                            .border(FoldLedgerWorkspaceTokens.BorderHairline, FoldLedgerColors.AccentYellow, CircleShape)
+                            .foldInteractionLayer(todaySrc, outline = CircleShape)
+                            .clickable(todaySrc, indication = null, role = Role.Button, onClick = onJumpToday)
+                            .padding(horizontal = if (compactBar) 7.dp else 9.dp, vertical = 4.dp)
+                            .testTag("calendar_jump_today")
+                    ) {
+                        Text("今", maxLines = 1, softWrap = false, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = RedesignTokens.InkPrimary)
+                    }
+                }
             }
-            val nextMonthSource = remember { MutableInteractionSource() }
-            Icon(
-                imageVector = previewIcon(PreviewIconKey.CHEVRON_RIGHT),
-                contentDescription = "下个月",
-                tint = RedesignTokens.InkPrimary,
-                modifier = Modifier
-                    .size(36.dp)
-                    .foldTactilePress(nextMonthSource, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE)
-                    .clip(CircleShape)
-                    .foldInteractionLayer(nextMonthSource)
-                    .clickable(nextMonthSource, indication = null, role = Role.Button, onClick = onNextMonth)
-                    .padding(9.dp)
-            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (compactBar) 4.dp else 6.dp)
+            ) {
+                if (onOpenStartDay != null) {
+                    val startDaySrc = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .foldTactilePress(startDaySrc)
+                            .foldLedgerControlShadow(18.dp)
+                            .softGlass(CircleShape)
+                            .clip(CircleShape)
+                            .foldInteractionLayer(startDaySrc, outline = CircleShape)
+                            .clickable(
+                                interactionSource = startDaySrc,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = onOpenStartDay
+                            )
+                            .semantics { contentDescription = "每月起始日，当前每月${cycleStartDay}日" }
+                            .padding(horizontal = if (compactBar) 7.dp else 10.dp, vertical = if (compactBar) 7.dp else 9.dp)
+                            .testTag("calendar_start_day_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${cycleStartDay}日起",
+                            style = TextStyle(
+                                fontFamily = fonts.numeric,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = if (compactBar) 11.5.sp else 12.sp,
+                                color = RedesignTokens.InkPrimary,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .foldLedgerControlShadow(22.dp)
+                        .softGlass(CircleShape)
+                        .padding(horizontal = if (compactBar) 4.dp else 6.dp, vertical = if (compactBar) 3.dp else 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (compactBar) 2.dp else 4.dp)
+                ) {
+                    val prevMonthSource = remember { MutableInteractionSource() }
+                    Icon(
+                        imageVector = previewIcon(PreviewIconKey.CHEVRON_LEFT),
+                        contentDescription = "上个月",
+                        tint = RedesignTokens.InkPrimary,
+                        modifier = Modifier
+                            .size(arrowSize)
+                            .foldTactilePress(prevMonthSource, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE)
+                            .clip(CircleShape)
+                            .foldInteractionLayer(prevMonthSource)
+                            .clickable(prevMonthSource, indication = null, role = Role.Button, onClick = onPrevMonth)
+                            .padding(arrowPad)
+                    )
+                    val pickerAvailable = LocalMonthPickerSelection.current != null
+                    val monthSource = remember { MutableInteractionSource() }
+                    FoldLedgerMonthPickerAnchor(onClick = {}) { openPicker ->
+                        Text(
+                            text = monthTitle,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .foldTactilePress(monthSource, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE, enabled = pickerAvailable)
+                                .clip(RoundedCornerShape(FoldLedgerWorkspaceTokens.ControlRadius))
+                                .foldInteractionLayer(monthSource, pickerAvailable)
+                                .clickable(monthSource, indication = null, enabled = pickerAvailable, onClickLabel = "切换月份", role = Role.Button, onClick = openPicker)
+                                .padding(horizontal = if (compactBar) 3.dp else 6.dp, vertical = if (compactBar) 6.dp else 8.dp),
+                            style = TextStyle(
+                                fontFamily = fonts.numeric,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = if (compactBar) 12.sp else 13.sp,
+                                color = RedesignTokens.InkPrimary,
+                                fontFeatureSettings = "tnum"
+                            )
+                        )
+                    }
+                    val nextMonthSource = remember { MutableInteractionSource() }
+                    Icon(
+                        imageVector = previewIcon(PreviewIconKey.CHEVRON_RIGHT),
+                        contentDescription = "下个月",
+                        tint = RedesignTokens.InkPrimary,
+                        modifier = Modifier
+                            .size(arrowSize)
+                            .foldTactilePress(nextMonthSource, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE)
+                            .clip(CircleShape)
+                            .foldInteractionLayer(nextMonthSource)
+                            .clickable(nextMonthSource, indication = null, role = Role.Button, onClick = onNextMonth)
+                            .padding(arrowPad)
+                    )
+                }
+            }
         }
     }
 }
@@ -490,7 +553,11 @@ private fun CalendarCompactMonthStrip(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.weight(1f, fill = false),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             FoldLedgerStatusPill(monthLabel, FoldLedgerTint.GOLD)
             Text(
                 text = "支 ¥${PreviewSampleData.formatAmount(expenseMinor)}",
@@ -650,8 +717,8 @@ private fun CalendarMonthGridCard(
         val dates = bookingDates()
         val now = LocalDate.now()
         val habit = remember(dates, now) { summarizeDays(dates, now) }
-        val count = remember(habit, snapshot.yearMonth) { habit.days.count {
-            it.year == snapshot.yearMonth.year && it.monthValue == snapshot.yearMonth.month
+        val count = remember(habit, snapshot.periodStart, snapshot.periodEnd) { habit.days.count {
+            !it.isBefore(snapshot.periodStart) && !it.isAfter(snapshot.periodEnd)
         } }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
             listOf("本月打卡" to count, "当前连续" to habit.current, "最长连续" to habit.longest).forEach { (label, value) ->
@@ -685,7 +752,7 @@ private fun CalendarMonthGridCard(
             val maxDayExpense = remember(snapshot.cells) {
                 snapshot.cells.filter { it.inCurrentMonth }.maxOfOrNull { it.totalExpenseMinor } ?: 0L
             }
-            val today = remember { LocalDate.now() }
+            val today = now
             val selectedWeekIndex = monthRows
                 .indexOfFirst { week -> week.any { it.inCurrentMonth && it.date == snapshot.selectedDate } }
                 .coerceAtLeast(0)
@@ -701,10 +768,13 @@ private fun CalendarMonthGridCard(
                             horizontalArrangement = Arrangement.spacedBy(if (compactCell) 3.dp else 6.dp)
                         ) {
                             week.forEach { cell ->
+                                val showMonthTag = snapshot.cycleStartDay > 1 &&
+                                    (cell.date == snapshot.periodStart || cell.date.dayOfMonth == 1)
                                 CalendarDayGridCell(
                                     cell = cell,
                                     selected = cell.inCurrentMonth && cell.date == snapshot.selectedDate,
                                     isToday = cell.inCurrentMonth && cell.date == today,
+                                    showMonthTag = showMonthTag,
                                     intensityRatio = if (maxDayExpense > 0L && cell.totalExpenseMinor > 0L) {
                                         (cell.totalExpenseMinor.toFloat() / maxDayExpense.toFloat()).coerceIn(0f, 1f)
                                     } else 0f,
@@ -727,6 +797,7 @@ private fun CalendarDayGridCell(
     cell: CalendarDayCell,
     selected: Boolean,
     isToday: Boolean = false,
+    showMonthTag: Boolean = false,
     intensityRatio: Float = 0f,
     compact: Boolean,
     rowCount: Int,
@@ -791,9 +862,9 @@ private fun CalendarDayGridCell(
             .padding(horizontal = if (compact) 3.dp else 5.dp, vertical = if (compact) 3.dp else 4.dp)
             .testTag("calendar_day_${cell.date}")
     ) {
-        // 1. 左上角：日期数字（适当降低视觉权重，绝不遮挡主图标与金额）
+        // 1. 左上角：日期数字（跨自然月账单月时在首日和自然月 1 日标出 月/日）
         Text(
-            text = cell.date.dayOfMonth.toString(),
+            text = if (showMonthTag) "${cell.date.monthValue}/${cell.date.dayOfMonth}" else cell.date.dayOfMonth.toString(),
             style = TextStyle(
                 fontFamily = fonts.numeric,
                 fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Normal,

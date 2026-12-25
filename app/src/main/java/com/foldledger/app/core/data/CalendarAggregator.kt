@@ -30,22 +30,26 @@ object CalendarAggregator {
         zoneId: ZoneId,
         refundIds: Set<Long> = emptySet(),
         netByBill: Map<Long, Long> = emptyMap(),
-        linkedRefundIds: Set<Long> = emptySet()
+        linkedRefundIds: Set<Long> = emptySet(),
+        firstDay: Int = 1
     ): MonthCalendarSnapshot {
+        val clampedFirstDay = com.foldledger.app.core.model.BillingMonthCycle.clampFirstDay(firstDay)
+        val (periodStart, periodEndExclusive) = com.foldledger.app.core.model.BillingMonthCycle.bounds(yearMonth, clampedFirstDay)
+        val periodEnd = periodEndExclusive.minusDays(1)
+        val periodDays = java.time.temporal.ChronoUnit.DAYS.between(periodStart, periodEndExclusive).toInt()
         val activeTxs = monthTransactions.filter { !it.isDeleted }
         val txByDate = activeTxs.groupBy { tx ->
             Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(zoneId).toLocalDate()
         }
 
-        val firstOfMonth = yearMonth.atDay(1)
-        val leadingEmptyDays = firstOfMonth.dayOfWeek.value - 1 // 周一为第 0 列
-        val gridStartDate = firstOfMonth.minusDays(leadingEmptyDays.toLong())
-        val totalDaysInView = leadingEmptyDays + yearMonth.lengthOfMonth()
+        val leadingEmptyDays = periodStart.dayOfWeek.value - 1 // 周一为第 0 列
+        val gridStartDate = periodStart.minusDays(leadingEmptyDays.toLong())
+        val totalDaysInView = leadingEmptyDays + periodDays
         val totalCells = if (totalDaysInView <= 35) 35 else 42
 
         val cells = (0 until totalCells).map { offset ->
             val date = gridStartDate.plusDays(offset.toLong())
-            val inCurrentMonth = date.year == yearMonth.year && date.monthValue == yearMonth.monthValue
+            val inCurrentMonth = !date.isBefore(periodStart) && date.isBefore(periodEndExclusive)
             if (!inCurrentMonth) {
                 CalendarDayCell(
                     date = date,
@@ -98,13 +102,13 @@ object CalendarAggregator {
         }
 
         val resolvedSelectedDate = selectedDate
-            ?.takeIf { it.year == yearMonth.year && it.monthValue == yearMonth.monthValue }
+            ?.takeIf { !it.isBefore(periodStart) && it.isBefore(periodEndExclusive) }
             ?: run {
                 val today = LocalDate.now(zoneId)
-                if (today.year == yearMonth.year && today.monthValue == yearMonth.monthValue) {
+                if (!today.isBefore(periodStart) && today.isBefore(periodEndExclusive)) {
                     today
                 } else {
-                    yearMonth.atDay(1)
+                    periodStart
                 }
             }
 
@@ -123,7 +127,10 @@ object CalendarAggregator {
             selectedDayIncomeMinor = selectedIncome,
             selectedDayGroups = selectedGroups,
             monthExpenseMinor = monthExpense,
-            monthIncomeMinor = monthIncome
+            monthIncomeMinor = monthIncome,
+            periodStart = periodStart,
+            periodEnd = periodEnd,
+            cycleStartDay = clampedFirstDay
         )
     }
 

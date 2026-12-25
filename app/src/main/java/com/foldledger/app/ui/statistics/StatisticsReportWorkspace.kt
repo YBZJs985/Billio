@@ -124,6 +124,7 @@ internal fun StatisticsReportWorkspace(
     livingCostModel: LivingCostViewModel? = null
 ) {
     val range by model.range.collectAsStateWithLifecycle()
+    val monthStartDay by model.monthStartDay.collectAsStateWithLifecycle()
     var subMode by rememberSaveable { mutableStateOf(0) } // 0 = 收支报表, 1 = 生活成本
     val report = if (subMode == 0) {
         model.report.collectAsStateWithLifecycle().value?.takeIf { it.range == range }
@@ -163,7 +164,7 @@ internal fun StatisticsReportWorkspace(
                 val trends: LazyListScope.() -> Unit = {
                     if (report.points.any { it.hasTrendData(range.mode, type) }) item("trend") {
                         Box(Modifier.sectionRule(top = true, inset = 4.dp)) {
-                            ReportTrend(report, type, pointIndex, { pointIndex = it }, onOpenDetails, model::select)
+                            ReportTrend(report, type, pointIndex, { pointIndex = it }, onOpenDetails, model::select, monthStartDay)
                         }
                     }
                 }
@@ -426,17 +427,28 @@ private fun ReportRangeStepperPill(
     ) {
         when (range.mode) {
             ReportPeriod.MONTH -> {
+                val billingMonth = range.billingMonth
+                val currentBillingMonth = com.foldledger.app.core.model.BillingMonthCycle.monthOf(LocalDate.now(), range.firstDay)
+                val span = com.foldledger.app.core.model.BillingMonthCycle.compactSpanLabel(billingMonth, range.firstDay)
                 CompositionLocalProvider(
                     LocalMonthPickerSelection provides MonthPickerSelection(
-                        YearMonthKey.from(YearMonth.from(range.start)),
-                        { onRange(ReportRange.month(it.toJavaYearMonth())) },
-                        { onRange(ReportRange.month(YearMonth.now())) }
+                        YearMonthKey.from(billingMonth),
+                        { onRange(ReportRange.month(it.toJavaYearMonth(), range.firstDay)) },
+                        {
+                            val freshMonth = com.foldledger.app.core.model.BillingMonthCycle.monthOf(LocalDate.now(), range.firstDay)
+                            onRange(ReportRange.month(freshMonth, range.firstDay))
+                        },
+                        currentMonth = YearMonthKey.from(currentBillingMonth)
                     )
                 ) {
                     FoldLedgerMonthPickerAnchor(onClick = {}) { open ->
                         PeriodStepperLabel(
                             periodKey = range.start,
-                            textForKey = { d -> "${d.year}年${d.monthValue}月" },
+                            textForKey = {
+                                if (span == null) "${billingMonth.year}年${billingMonth.monthValue}月"
+                                else if (compact) span
+                                else "${billingMonth.year}年${billingMonth.monthValue}月 · $span"
+                            },
                             onClick = open,
                             compact = compact
                         )
@@ -818,7 +830,8 @@ internal fun ReportTrend(
     selection: Int?,
     onPoint: (Int?) -> Unit,
     onDetails: (StatsDetailScope) -> Unit,
-    onRange: (ReportRange) -> Unit
+    onRange: (ReportRange) -> Unit,
+    monthStartDay: Int = 1
 ) {
     val points = report.points
     val yearly = report.range.mode == ReportPeriod.YEAR
@@ -847,7 +860,7 @@ internal fun ReportTrend(
                 onPrevPoint = { onPoint(Math.floorMod(active - 1, points.size)) },
                 onNextPoint = { onPoint((active + 1) % points.size) },
                 onOpenDetail = {
-                    if (yearly) onRange(ReportRange.month(YearMonth.from(selected.start)))
+                    if (yearly) onRange(ReportRange.month(YearMonth.from(selected.start), monthStartDay))
                     else onDetails(StatsDetailScope("区间账单", selected.start, selected.end, type))
                 }
             )

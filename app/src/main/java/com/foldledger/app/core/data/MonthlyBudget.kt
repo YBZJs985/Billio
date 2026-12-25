@@ -16,11 +16,10 @@ data class MonthlyBudget(val amount: Long = 0, val firstDay: Int = 1) {
     }
 
     internal fun period(today: LocalDate, spent: Long = 0): BudgetPeriod {
-        fun anchor(month: YearMonth) = month.atDay(minOf(firstDay, month.lengthOfMonth()))
-        val month = YearMonth.from(today)
-        val startMonth = if (today < anchor(month)) month.minusMonths(1) else month
+        val billingMonth = com.foldledger.app.core.model.BillingMonthCycle.monthOf(today, firstDay)
+        val (start, next) = com.foldledger.app.core.model.BillingMonthCycle.bounds(billingMonth, firstDay)
         // Anchor each month independently: a short February must not move March's payday.
-        return BudgetPeriod(this, today, anchor(startMonth), anchor(startMonth.plusMonths(1)), spent)
+        return BudgetPeriod(this, today, start, next, spent)
     }
 
     internal fun observe(db: FoldLedgerDatabase, today: LocalDate, zone: ZoneId): Flow<BudgetPeriod> {

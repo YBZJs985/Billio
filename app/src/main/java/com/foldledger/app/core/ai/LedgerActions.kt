@@ -1,6 +1,7 @@
 package com.foldledger.app.core.ai
 
 import com.foldledger.app.core.data.*
+import com.foldledger.app.core.data.assets.resolvePaymentAccount
 import com.foldledger.app.core.data.lifecycle.*
 import com.foldledger.app.core.data.autoaccounting.PaymentCategoryClassifier
 import com.foldledger.app.core.data.autoaccounting.PaymentKind
@@ -59,20 +60,61 @@ internal class LedgerActions(private val db: FoldLedgerDatabase, private val now
             "当天已有同额账单、待确认支付或定时安排。先核对一下，这次没重复记。")
     }
 
+    private fun matchCategory(all: List<CategoryEntity>, path: String): Pair<Long, Long?>? {
+        val cleaned = path.trim()
+        if (cleaned.isEmpty()) return null
+        val primaries = all.filter { it.parentId == null }
+        fun lookup(candidate: String): Pair<Long, Long?>? {
+            val hasSlash = '/' in candidate
+            val primary = primaries.singleOrNull { it.name == candidate.substringBefore('/').trim() }
+            val leafName = candidate.substringAfter('/', "").trim().ifEmpty { candidate }
+            val leaf = all.singleOrNull {
+                it.name == leafName && it.parentId != null &&
+                    (primary == null || primary.id == it.parentId) && primaries.any { p -> p.id == it.parentId }
+            }
+            if (hasSlash) {
+                return if (primary != null && leaf != null) primary.id to leaf.id else null
+            }
+            if (primary != null) return primary.id to leaf?.id
+            if (leaf != null) return requireNotNull(leaf.parentId) to leaf.id
+            return null
+        }
+        return lookup(cleaned)
+            ?: cleaned.replace(Regex("""\s*[>\-·]\s*"""), "/").takeIf { it != cleaned }?.let(::lookup)
+    }
+
     private suspend fun categories(type: TransactionType,path: String,exact: Boolean=false,note:String=""): Pair<Long,Long?> {
         val all=db.categoryDao().getAllActiveOnce().filter { it.type==type }
         val primaries=all.filter { it.parentId==null }
-        val primary=primaries.singleOrNull { it.name==path.substringBefore('/') }
-        val leaf=all.singleOrNull { it.name==path.substringAfter('/') && it.parentId!=null &&
-            (primary==null || primary.id==it.parentId) && primaries.any { p -> p.id==it.parentId } }
-        if (primary!=null) return primary.id to leaf?.id
-        if (leaf!=null) return requireNotNull(leaf.parentId) to leaf.id
-        if (!exact && type==TransactionType.EXPENSE) {
+        val fallbackNames=setOf("其他","其它","其他支出","其他收入")
+        val trimmed=path.trim()
+        if (exact || trimmed !in fallbackNames) {
+            matchCategory(all,trimmed)?.let { return it }
+        }
+        if (!exact && type==TransactionType.EXPENSE && note.isNotBlank()) {
+            inferExpense(note)?.let { inferred ->
+                matchCategory(all,inferred)?.let { return it }
+            }
             val suggestion=PaymentCategoryClassifier.suggest(all,note,PaymentKind.MERCHANT)
             suggestion.primaryId?.let { return it to suggestion.childId }
         }
-        if (!exact) primaries.firstOrNull { it.name in listOf("其他","其它","其他支出","其他收入") }?.let { return it.id to null }
+        if (!exact) {
+            matchCategory(all,trimmed)?.let { return it }
+            primaries.firstOrNull { it.name in fallbackNames }?.let { return it.id to null }
+        }
         throw Clarify("当前分类里找不到「"+path+"」，要放在哪一类？")
+    }
+
+    internal suspend fun previewEntryLabels(e: Entry, activeAccounts: List<AssetAccountEntity>): Pair<String, String?> {
+        val catLabel = runCatching {
+            val (pId, sId) = categories(e.type, e.category, note = e.note)
+            val all = db.categoryDao().getAllActiveOnce()
+            val pName = all.firstOrNull { it.id == pId }?.name
+            val sName = sId?.let { id -> all.firstOrNull { it.id == id }?.name }
+            listOfNotNull(pName, sName).joinToString("/").ifBlank { e.category }
+        }.getOrDefault(e.category)
+        val accountLabel = e.account?.let { resolvePaymentAccount(activeAccounts, it)?.name }
+        return catLabel to accountLabel
     }
 
     private suspend fun record(r: Record,key: String): ResultCard {
@@ -81,13 +123,21 @@ internal class LedgerActions(private val db: FoldLedgerDatabase, private val now
         var subId: Long?=null
         var total=0L
         var linked=false
+        val activeAccounts = if (r.entries.any { !it.account.isNullOrBlank() }) {
+            db.assetAccountDao().getAllAccountsOnce().filterNot { it.isArchived }
+        } else emptyList()
         for ((index,e) in r.entries.withIndex()) {
             checkDuplicate(e.type,e.cents,e.day,e.note)
             val (p,s)=categories(e.type,e.category,note=e.note)
             val id=ledger.recordTransaction(e.type,e.cents,p,s,e.note,timestamp(e.day,e.hour),TransactionSource.MANUAL)
+            val matchedAccount = e.account?.let { resolvePaymentAccount(activeAccounts, it) }
+            if (matchedAccount != null) {
+                db.assetAccountDao().bindTransactionAsset(TransactionAssetEntity(id, matchedAccount.id))
+            }
             ids+=id
             total=Math.addExact(total,e.cents-e.offset)
-            var line=(if(e.type==TransactionType.INCOME) "收入 " else "支出 ")+e.note+" "+money(e.cents)
+            var line=(if(e.type==TransactionType.INCOME) "收入 " else "支出 ")+e.note+" "+money(e.cents)+
+                (matchedAccount?.let { " · "+it.name } ?: "")
             if (e.offset>0) {
                 val tag=if(e.aa) "AA 返款" else "退款"
                 ids+=refunds.record(id,e.offset,e.day,tag,"ai-"+key+"-"+index)

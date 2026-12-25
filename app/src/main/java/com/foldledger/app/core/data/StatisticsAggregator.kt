@@ -45,30 +45,41 @@ object StatisticsAggregator {
     fun resolveComparisonRanges(
         yearMonth: YearMonth,
         today: LocalDate,
-        zoneId: ZoneId
+        zoneId: ZoneId,
+        firstDay: Int = 1
     ): ComparisonDateRanges {
-        val currentYm = YearMonth.from(today)
+        val clamped = com.foldledger.app.core.model.BillingMonthCycle.clampFirstDay(firstDay)
+        val (curStart, curEndExclusive) = com.foldledger.app.core.model.BillingMonthCycle.bounds(yearMonth, clamped)
         val prevYm = yearMonth.minusMonths(1)
-        val isUnfinishedCurrentMonth = (yearMonth == currentYm) && (today.dayOfMonth < yearMonth.lengthOfMonth())
+        val (prevStart, prevEndExclusive) = com.foldledger.app.core.model.BillingMonthCycle.bounds(prevYm, clamped)
+        val curTotalDays = java.time.temporal.ChronoUnit.DAYS.between(curStart, curEndExclusive).toInt()
+        val prevTotalDays = java.time.temporal.ChronoUnit.DAYS.between(prevStart, prevEndExclusive).toInt()
+        val isUnfinishedCurrentMonth = !today.isBefore(curStart) && today.isBefore(curEndExclusive.minusDays(1))
 
         return if (isUnfinishedCurrentMonth) {
-            val currentEndDay = today.dayOfMonth.coerceAtLeast(1)
-            val prevEndDay = minOf(currentEndDay, prevYm.lengthOfMonth())
-            val currentStartMs = yearMonth.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-            val currentEndMs = yearMonth.atDay(currentEndDay).plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-            val prevStartMs = prevYm.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-            val prevEndMs = prevYm.atDay(prevEndDay).plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val elapsedDays = (java.time.temporal.ChronoUnit.DAYS.between(curStart, today).toInt() + 1).coerceAtLeast(1)
+            val prevElapsedDays = minOf(elapsedDays, prevTotalDays)
+            val curEndDate = curStart.plusDays(elapsedDays.toLong())
+            val prevEndDate = prevStart.plusDays(prevElapsedDays.toLong())
+            val currentStartMs = curStart.atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val currentEndMs = curEndDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val prevStartMs = prevStart.atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val prevEndMs = prevEndDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
 
+            val curLast = curEndDate.minusDays(1)
+            val prevLast = prevEndDate.minusDays(1)
             val crossYear = yearMonth.year != prevYm.year
-            val curLabel = if (crossYear) {
-                "${yearMonth.year}年${yearMonth.monthValue}月1日-${currentEndDay}日"
+            val curLabel = if (clamped == 1) {
+                if (crossYear) "${yearMonth.year}年${yearMonth.monthValue}月1日-${curLast.dayOfMonth}日"
+                else "${yearMonth.monthValue}月1日-${yearMonth.monthValue}月${curLast.dayOfMonth}日"
             } else {
-                "${yearMonth.monthValue}月1日-${yearMonth.monthValue}月${currentEndDay}日"
+                "${curStart.monthValue}月${curStart.dayOfMonth}日-${curLast.monthValue}月${curLast.dayOfMonth}日"
             }
-            val prevLabel = if (crossYear) {
-                "${prevYm.year}年${prevYm.monthValue}月1日-${prevEndDay}日"
+            val prevLabel = if (clamped == 1) {
+                if (crossYear) "${prevYm.year}年${prevYm.monthValue}月1日-${prevLast.dayOfMonth}日"
+                else "${prevYm.monthValue}月1日-${prevYm.monthValue}月${prevLast.dayOfMonth}日"
             } else {
-                "${prevYm.monthValue}月1日-${prevYm.monthValue}月${prevEndDay}日"
+                "${prevStart.monthValue}月${prevStart.dayOfMonth}日-${prevLast.monthValue}月${prevLast.dayOfMonth}日"
             }
             ComparisonDateRanges(
                 isMonthToDate = true,
@@ -80,13 +91,23 @@ object StatisticsAggregator {
                 previousRangeLabel = prevLabel
             )
         } else {
-            val currentStartMs = yearMonth.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-            val currentEndMs = yearMonth.plusMonths(1).atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-            val prevStartMs = prevYm.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-            val prevEndMs = prevYm.plusMonths(1).atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val currentStartMs = curStart.atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val currentEndMs = curEndExclusive.atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val prevStartMs = prevStart.atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val prevEndMs = prevEndExclusive.atStartOfDay(zoneId).toInstant().toEpochMilli()
 
-            val curLabel = "${yearMonth.year}年${yearMonth.monthValue}月(1日-${yearMonth.lengthOfMonth()}日)"
-            val prevLabel = "${prevYm.year}年${prevYm.monthValue}月(1日-${prevYm.lengthOfMonth()}日)"
+            val curLast = curEndExclusive.minusDays(1)
+            val prevLast = prevEndExclusive.minusDays(1)
+            val curLabel = if (clamped == 1) {
+                "${yearMonth.year}年${yearMonth.monthValue}月(1日-${curTotalDays}日)"
+            } else {
+                "${curStart.monthValue}月${curStart.dayOfMonth}日-${curLast.monthValue}月${curLast.dayOfMonth}日"
+            }
+            val prevLabel = if (clamped == 1) {
+                "${prevYm.year}年${prevYm.monthValue}月(1日-${prevTotalDays}日)"
+            } else {
+                "${prevStart.monthValue}月${prevStart.dayOfMonth}日-${prevLast.monthValue}月${prevLast.dayOfMonth}日"
+            }
             ComparisonDateRanges(
                 isMonthToDate = false,
                 currentStartEpochMs = currentStartMs,
@@ -142,17 +163,20 @@ object StatisticsAggregator {
         focusType: TransactionType,
         categories: Map<Long, CategoryEntity>,
         today: LocalDate,
-        zoneId: ZoneId
+        zoneId: ZoneId,
+        firstDay: Int = 1
     ): MonthlyStatsSnapshot {
-        val currentMonth = YearMonth.from(today)
+        val clamped = com.foldledger.app.core.model.BillingMonthCycle.clampFirstDay(firstDay)
+        val (curStart, curEndExclusive) = com.foldledger.app.core.model.BillingMonthCycle.bounds(yearMonth, clamped)
+        val totalDays = java.time.temporal.ChronoUnit.DAYS.between(curStart, curEndExclusive).toInt()
         val days = when {
-            yearMonth < currentMonth -> yearMonth.lengthOfMonth()
-            yearMonth == currentMonth -> today.dayOfMonth
+            !today.isBefore(curEndExclusive) -> totalDays
+            !today.isBefore(curStart) -> java.time.temporal.ChronoUnit.DAYS.between(curStart, today).toInt() + 1
             else -> 0
         }
         val expense = totals.total(TransactionType.EXPENSE)
         val income = totals.total(TransactionType.INCOME)
-        val ranges = resolveComparisonRanges(yearMonth, today, zoneId)
+        val ranges = resolveComparisonRanges(yearMonth, today, zoneId, clamped)
         val compared = if (ranges.isMonthToDate) totals.filter { it.bucket <= days } else totals
         val comparedExpense = compared.total(TransactionType.EXPENSE)
         val comparedIncome = compared.total(TransactionType.INCOME)
@@ -175,9 +199,10 @@ object StatisticsAggregator {
                 ranges.isMonthToDate, comparedExpense, comparedIncome
             ),
             categoryRankings = rankingsFromTotals(totals, focusType, categories),
-            dailyPoints = (1..yearMonth.lengthOfMonth()).map { day ->
+            dailyPoints = (1..totalDays).map { day ->
+                val date = curStart.plusDays((day - 1).toLong())
                 val rows = perDay[day].orEmpty()
-                DailyTrendPoint(yearMonth.atDay(day), day, rows.total(TransactionType.EXPENSE),
+                DailyTrendPoint(date, date.dayOfMonth, rows.total(TransactionType.EXPENSE),
                     rows.total(TransactionType.INCOME), rows.sumOf { it.txCount })
             }
         )

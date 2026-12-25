@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.foldledger.app.BuildConfig
 import com.foldledger.app.R
 import com.foldledger.app.core.adaptive.AppLayoutMode
@@ -276,7 +277,81 @@ private fun AppearanceDetailPane(
                 controls.update { it.copy(allowNetWorthHero = enabled) }
             }, horizontalPadding = 0.dp)
         }
+        MonthStartDaySettingsCard()
         AppearancePanels(isCompactPortrait, navPositionCard, displayModeCard)
+    }
+}
+
+@Composable
+private fun MonthStartDaySettingsCard() {
+    val fonts = LocalPreviewFontSet.current
+    val app = com.foldledger.app.ui.ledger.iconContainer()
+    val budget by remember(app) {
+        app?.preferencesRepository?.budget ?: kotlinx.coroutines.flow.flowOf(com.foldledger.app.core.data.MonthlyBudget())
+    }.collectAsStateWithLifecycle(com.foldledger.app.core.data.MonthlyBudget())
+    var editing by rememberSaveable { mutableStateOf(false) }
+    val today = java.time.LocalDate.now()
+    val billingMonth = com.foldledger.app.core.model.BillingMonthCycle.monthOf(today, budget.firstDay)
+    val span = com.foldledger.app.core.model.BillingMonthCycle.compactSpanLabel(billingMonth, budget.firstDay)
+    SettingsCard(Modifier.testTag("settings_month_start_day")) {
+        val src = remember { MutableInteractionSource() }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(FoldLedgerWorkspaceTokens.ControlShape)
+                .foldInteractionLayer(src, outline = FoldLedgerWorkspaceTokens.ControlShape)
+                .clickable(
+                    interactionSource = src,
+                    indication = null,
+                    enabled = app != null,
+                    role = Role.Button,
+                    onClick = { editing = true }
+                )
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FoldLedgerIconBadge(PreviewIconKey.CALENDAR, FoldLedgerTint.GOLD, size = 30.dp, iconSize = 15.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "每月起始日",
+                    style = TextStyle(
+                        fontFamily = fonts.sans,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        color = RedesignTokens.InkPrimary
+                    )
+                )
+                if (span != null) {
+                    Text(
+                        text = "本期 $span",
+                        style = TextStyle(
+                            fontFamily = fonts.numeric,
+                            fontSize = 12.sp,
+                            color = RedesignTokens.InkSecondary
+                        )
+                    )
+                }
+            }
+            Text(
+                text = "每月 ${budget.firstDay} 日",
+                style = TextStyle(
+                    fontFamily = fonts.numeric,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp,
+                    color = RedesignTokens.InkSecondary
+                )
+            )
+            Icon(
+                imageVector = previewIcon(PreviewIconKey.CHEVRON_RIGHT),
+                contentDescription = null,
+                tint = RedesignTokens.InkMuted,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+    if (editing) {
+        com.foldledger.app.ui.insights.MonthStartDayDialog(today) { editing = false }
     }
 }
 

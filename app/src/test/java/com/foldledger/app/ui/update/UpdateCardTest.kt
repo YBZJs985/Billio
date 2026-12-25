@@ -74,6 +74,23 @@ class UpdateCardTest {
         }
     }
 
+    @Test fun showsBackupDownloadAndCloudflareRouteLabel() {
+        val release = UpdateRelease(115, "0.1.101", "优化更新下载", URL("https://example.invalid"), 43000000, false)
+        val loading = mutableStateOf<UpdateState.Downloading?>(null)
+        val selected = mutableStateOf(DownloadRoute.AUTO)
+        rule.setContent {
+            UpgradeCard("0.1.101", 43000000, "优化更新下载", loading.value, false, false, false,
+                false, null, {}, {}, route = selected.value, onRoute = { selected.value = it },
+                backupUrl = "https://wwx.lanzout.com/b0fixed", backupCode = "bill",
+                mirrorLabel = "Cloudflare") {}
+        }
+        rule.onNodeWithText("Cloudflare").performScrollTo().performClick()
+        rule.runOnIdle { Assert.assertEquals(DownloadRoute.MIRROR, selected.value) }
+        rule.onNodeWithText("蓝奏云备用下载（密码 bill）").performScrollTo().assertIsDisplayed()
+        loading.value = UpdateState.Downloading(release, 50, 21500000, 43000000, 4000000, DownloadRoute.MIRROR)
+        rule.onNodeWithText("加速下载 · Cloudflare").assertIsDisplayed()
+    }
+
     private fun exercise() {
         val release=UpdateRelease(81,"81",(1..24).joinToString("\n") { "优化第"+it+"项" },URL("https://example.invalid"),50000000,false)
         val step=mutableStateOf(0)

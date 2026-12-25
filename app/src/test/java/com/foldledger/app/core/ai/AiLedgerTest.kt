@@ -474,4 +474,341 @@ class AiLedgerTest {
         assertTrue(com.foldledger.app.ui.designpreview.redesign.shouldShowCloudPrompt(null, true, localMiss, "买了一个牙刷，花了 72.9"))
         assertFalse(com.foldledger.app.ui.designpreview.redesign.shouldShowCloudPrompt("gemma", true, localMiss, "买了一个牙刷，花了 72.9"))
     }
+
+    @Test fun cloudGuardAllowsNormalCardAndItemPhrasesWhileBlockingNonOrdinaryWrites() {
+        val config = AiConfig(key = "fixture", auto = true)
+        fun translate(raw: String, note: String, amount: String, category: String = "", account: String = ""): Result<Translation> =
+            runCatching {
+                val entry = JSONObject().put("direction", "EXPENSE").put("note", note).put("amount", amount)
+                    .put("date", day.toString())
+                if (category.isNotEmpty()) entry.put("category", category)
+                if (account.isNotEmpty()) entry.put("account", account)
+                val args = JSONObject().put("entries", JSONArray().put(entry))
+                ToolGateway(Transport { _, _ -> tool("create_transactions", args) }).translate(config, raw, day)
+            }
+
+        val allowed = listOf(
+            Triple("用银行卡买手机花了 3999", "买手机", "3999"),
+            Triple("用借记卡买咖啡 20", "买咖啡", "20"),
+            Triple("用储蓄卡买水果 35", "买水果", "35"),
+            Triple("刷信用卡买衣服 299", "买衣服", "299"),
+            Triple("买了个鼠标垫 29", "鼠标垫", "29"),
+            Triple("买了张显卡 3000", "显卡", "3000"),
+            Triple("喝了杯卡布奇诺 28", "卡布奇诺", "28"),
+            Triple("在专卖店买鞋 399", "买鞋", "399"),
+            Triple("还买了瓶水 3 块", "买了瓶水", "3"),
+            Triple("用尾号6688的农行卡买手机花了 3999", "买手机", "3999"),
+            Triple("用农行卡6688买手机花了 3999", "买手机", "3999"),
+            Triple("用银行卡尾号6688买咖啡 20", "买咖啡", "20"),
+            Triple("用支付宝花呗买咖啡 20", "买咖啡", "20"),
+            Triple("用建行买耳机 200", "买耳机", "200"),
+            Triple("建行卡买了耳机 200", "耳机", "200"),
+            Triple("招行卡买咖啡 28", "买咖啡", "28"),
+            Triple("用工行卡买衣服 399", "买衣服", "399"),
+            Triple("中行卡吃午饭 35", "午饭", "35"),
+            Triple("交行卡加油 300", "加油", "300"),
+            Triple("邮储卡买菜 50", "买菜", "50"),
+            Triple("浦发 1234 买耳机 200", "买耳机", "200"),
+            Triple("用中信卡买书 88", "买书", "88"),
+            Triple("广发卡点外卖 42", "外卖", "42"),
+            Triple("光大卡买水果 35", "水果", "35"),
+            Triple("兴业卡买鞋 399", "买鞋", "399"),
+            Triple("民生卡理发 60", "理发", "60"),
+            Triple("华夏卡买药 45", "买药", "45"),
+            Triple("平安卡买手机 1800", "买手机", "1800"),
+            Triple("农商行卡买菜 30", "买菜", "30"),
+            Triple("支付宝买了耳机200块", "耳机", "200"),
+            Triple("微信买了手机1800元", "手机", "1800"),
+            Triple("支付宝余额买了耳机200", "耳机", "200"),
+            Triple("微信零钱买奶茶18", "奶茶", "18")
+        )
+        for ((raw, note, amount) in allowed) {
+            val res = translate(raw, note, amount)
+            assertTrue("应放行正常消费：$raw -> ${res.exceptionOrNull()}", res.isSuccess)
+            assertTrue(res.getOrThrow().intent is Record)
+        }
+        // 带空格与小写的 AA 返款同样应放行
+        for (aaRaw in listOf("吃火锅 268，朋友 AA 转了我 134", "吃火锅268，朋友aa转了我134")) {
+            val aaArgs = JSONObject().put("entries", JSONArray().put(
+                JSONObject().put("direction", "EXPENSE").put("note", "吃火锅").put("amount", "268")
+                    .put("offset", "134").put("aa", true).put("date", day.toString())
+            ))
+            val res = runCatching {
+                ToolGateway(Transport { _, _ -> tool("create_transactions", aaArgs) }).translate(config, aaRaw, day)
+            }
+            assertTrue("应放行 AA 返款：$aaRaw -> ${res.exceptionOrNull()}", res.isSuccess)
+        }
+
+        val blocked = listOf(
+            Triple("我借给小黄 1500", "小黄", "1500"),
+            Triple("向老王借了 500", "老王", "500"),
+            Triple("借小黄 500", "小黄", "500"),
+            Triple("我还老王 300", "老王", "300"),
+            Triple("信用卡还款 500", "信用卡", "500"),
+            Triple("帮小黄垫付 200", "小黄", "200"),
+            Triple("办了张健身年卡 1000", "健身年卡", "1000"),
+            Triple("爱奇艺包月 15", "爱奇艺", "15"),
+            Triple("理发店充卡 500", "理发店", "500"),
+            Triple("饭卡充了 100", "饭卡", "100"),
+            Triple("手机分期 500", "手机", "500"),
+            Triple("微信转到银行卡 500", "银行卡", "500"),
+            Triple("把旧耳机卖了 450", "耳机", "450"),
+            Triple("报销打车 50", "打车", "50")
+        )
+        for ((raw, note, amount) in blocked) {
+            val res = translate(raw, note, amount)
+            assertTrue("应继续拦截非普通收支：$raw", res.isFailure)
+        }
+    }
+
+    @Test fun cloudCategoriesAndPaymentAccountBindingWorkSafely() = runBlocking {
+        val assets = com.foldledger.app.core.data.assets.AssetAccountRepository(db) { now }
+        val alipayId = assets.createAccount("支付宝", AssetAccountKind.ALIPAY, 100000)
+        val abcId = assets.createAccount("农业银行", AssetAccountKind.BANK_CARD, 500000)
+        val cmbId = assets.createAccount("招商银行", AssetAccountKind.BANK_CARD, 200000, lastFour = "6688")
+
+        // 添加一个自定义二级分类验证云端可感知用户真实账本分类
+        val shopping = db.categoryDao().getAllActiveOnce().first { it.name == "购物" && it.parentId == null }
+        val customCatId = db.categoryDao().insert(
+            CategoryEntity(
+                name = "数码周边",
+                type = TransactionType.EXPENSE,
+                parentId = shopping.id,
+                iconKey = "digital",
+                colorToken = "blue",
+                sortOrder = 99,
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now
+            )
+        )
+
+        val config = AiConfig(key = "fixture", auto = true)
+        var lastSystemPrompt = ""
+        fun makeAi(entryJson: JSONObject): BillioAi {
+            val args = JSONObject().put("entries", JSONArray().put(entryJson))
+            return BillioAi(db, { config }, ToolGateway(Transport { _, body ->
+                if (body.getJSONArray("messages").length() == 2) {
+                    lastSystemPrompt = body.getJSONArray("messages").getJSONObject(0).getString("content")
+                    tool("create_transactions", args)
+                } else {
+                    response(JSONObject().put("content", "记好啦。"))
+                }
+            }), { now })
+        }
+
+        // 1. 云端使用真实账本分类 + 识别支付宝账户
+        ai = makeAi(JSONObject().put("direction", "EXPENSE").put("note", "买牙刷").put("amount", "72.9")
+            .put("date", day.toString()).put("category", "日用/洗护").put("account", "支付宝"))
+        val p1 = requireNotNull(ai.send("用支付宝买了一个牙刷，花了 72.9").proposal)
+        assertTrue(lastSystemPrompt, lastSystemPrompt.contains("日用/洗护") && lastSystemPrompt.contains("购物/数码周边"))
+        assertFalse("不得向云端泄露私人银行卡账户名", lastSystemPrompt.contains("农业银行") || lastSystemPrompt.contains("6688"))
+        assertTrue(p1.text, p1.text.contains("日用/洗护") && p1.text.contains("支付宝"))
+        val r1 = requireNotNull(ai.confirm(p1.id).reply)
+        val tx1 = active().single { it.id == r1.transactionIds.single() }
+        val washCat = db.categoryDao().getAllActiveOnce().first { it.name == "洗护" && it.parentId != null }
+        assertEquals(washCat.parentId, tx1.primaryCategoryId)
+        assertEquals(washCat.id, tx1.subCategoryId)
+        assertEquals(alipayId, assets.getAssetIdForTransaction(tx1.id))
+
+        // 2. 云端识别农行卡（别名映射到农业银行）+ 自定义分类
+        ai = makeAi(JSONObject().put("direction", "EXPENSE").put("note", "鼠标垫").put("amount", "29")
+            .put("date", day.toString()).put("category", "购物/数码周边").put("account", "农行卡"))
+        val p2 = requireNotNull(ai.send("用农行卡买了个鼠标垫 29").proposal)
+        assertTrue(p2.text, p2.text.contains("购物/数码周边") && p2.text.contains("农业银行"))
+        val r2 = requireNotNull(ai.confirm(p2.id).reply)
+        val tx2 = active().single { it.id == r2.transactionIds.single() }
+        assertEquals(shopping.id, tx2.primaryCategoryId)
+        assertEquals(customCatId, tx2.subCategoryId)
+        assertEquals(abcId, assets.getAssetIdForTransaction(tx2.id))
+
+        // 3. 尾号匹配招商银行，且模型漏填 account 时本地自动从原话兜底提取
+        ai = makeAi(JSONObject().put("direction", "EXPENSE").put("note", "买咖啡").put("amount", "20")
+            .put("date", day.toString()))
+        val p3 = requireNotNull(ai.send("用招行尾号6688买咖啡 20").proposal)
+        assertTrue(p3.text, p3.text.contains("招商银行"))
+        val r3 = requireNotNull(ai.confirm(p3.id).reply)
+        assertEquals(cmbId, assets.getAssetIdForTransaction(r3.transactionIds.single()))
+
+        // 4. 多张银行卡存在时，说泛指「银行卡」不盲猜绑定，但正常入账
+        ai = makeAi(JSONObject().put("direction", "EXPENSE").put("note", "买手机").put("amount", "3999")
+            .put("date", day.toString()).put("category", "购物/数码").put("account", "银行卡"))
+        val p4 = requireNotNull(ai.send("用银行卡买手机花了 3999").proposal)
+        val r4 = requireNotNull(ai.confirm(p4.id).reply)
+        assertNull(assets.getAssetIdForTransaction(r4.transactionIds.single()))
+
+        // 5. 防幻觉：原话未提账户，即使模型返回 account="支付宝" 也不乱绑；模型返回不存在分类则安全回退本地规则
+        ai = makeAi(JSONObject().put("direction", "EXPENSE").put("note", "牙膏").put("amount", "15")
+            .put("date", day.toString()).put("category", "不存在的分类").put("account", "支付宝"))
+        val p5 = requireNotNull(ai.send("买了一支牙膏，花了 15").proposal)
+        assertFalse(p5.text.contains("支付宝"))
+        val r5 = requireNotNull(ai.confirm(p5.id).reply)
+        val tx5 = active().single { it.id == r5.transactionIds.single() }
+        assertEquals(washCat.id, tx5.subCategoryId)
+        assertNull(assets.getAssetIdForTransaction(tx5.id))
+
+        // 6. 归档一张银行卡后，仅剩一张银行卡时，「借记卡」可唯一自动绑定；但提到另一家银行或错误尾号绝不错绑
+        db.assetAccountDao().setArchived(cmbId, true, now)
+        ai = makeAi(JSONObject().put("direction", "EXPENSE").put("note", "拿铁").put("amount", "28")
+            .put("date", day.toString()).put("category", "餐饮/咖啡").put("account", "招商银行借记卡"))
+        val p6 = requireNotNull(ai.send("用招商银行借记卡买了一杯拿铁，花了 28").proposal)
+        val r6 = requireNotNull(ai.confirm(p6.id).reply)
+        val tx6 = active().single { it.id == r6.transactionIds.single() }
+        // 跨父级幻觉分类「餐饮/咖啡」应安全回退到本地「饮品/咖啡」，且不把招商银行错绑到农业银行
+        val coffeeCat = db.categoryDao().getAllActiveOnce().first { it.name == "咖啡" && it.parentId != null }
+        assertEquals(coffeeCat.parentId, tx6.primaryCategoryId)
+        assertEquals(coffeeCat.id, tx6.subCategoryId)
+        assertNull(assets.getAssetIdForTransaction(tx6.id))
+
+        ai = offline()
+        val offline1 = ok("用借记卡买显卡 3000")
+        assertEquals(abcId, assets.getAssetIdForTransaction(offline1.transactionIds.single()))
+        val offline2 = ok("用支付宝买了个鼠标垫 39")
+        assertEquals(alipayId, assets.getAssetIdForTransaction(offline2.transactionIds.single()))
+        assertEquals("支付宝花呗", extractAccountHint("用支付宝花呗买咖啡 20"))
+        assertEquals("银行卡尾号6688", extractAccountHint("用银行卡尾号6688买手机花了 3999"))
+    }
+
+    @Test fun bankAbbreviationsAndDirectPaymentAccountsBindAndDeductBalance() = runBlocking {
+        val assets = com.foldledger.app.core.data.assets.AssetAccountRepository(db) { now }
+        val alipayId = assets.createAccount("支付宝", AssetAccountKind.ALIPAY, 100_000)
+        val wechatId = assets.createAccount("微信", AssetAccountKind.WECHAT, 500_000)
+        val ccbId = assets.createAccount("建设银行", AssetAccountKind.BANK_CARD, 300_000)
+        val cmbDebitId = assets.createAccount("招商银行", AssetAccountKind.BANK_CARD, 200_000, lastFour = "6688")
+        val cmbCreditId = assets.createAccount("招商银行信用卡", AssetAccountKind.CREDIT_CARD, 0)
+        val pinganId = assets.createAccount("平安银行", AssetAccountKind.BANK_CARD, 150_000)
+        val bocomId = assets.createAccount("交通银行", AssetAccountKind.BANK_CARD, 100_000)
+
+        suspend fun balanceOf(id: Long) = assets.snapshot().accounts.single { it.account.id == id }.currentBalanceMinor
+
+        // 1. 离线直述句式：支付宝/微信/建行/建行卡/平安卡/长银行名均应放行并扣减对应资金账户余额
+        ai = offline()
+        val mAlipay = ok("支付宝买了耳机200块")
+        assertEquals(alipayId, assets.getAssetIdForTransaction(mAlipay.transactionIds.single()))
+        assertEquals(80_000L, balanceOf(alipayId))
+
+        val mWechat = ok("微信买了手机1800元")
+        assertEquals(wechatId, assets.getAssetIdForTransaction(mWechat.transactionIds.single()))
+        assertEquals(320_000L, balanceOf(wechatId))
+
+        val mCcb1 = ok("建行买了键盘299")
+        assertEquals(ccbId, assets.getAssetIdForTransaction(mCcb1.transactionIds.single()))
+        assertEquals(270_100L, balanceOf(ccbId))
+
+        val mCcb2 = ok("建行卡买了咖啡28")
+        assertEquals(ccbId, assets.getAssetIdForTransaction(mCcb2.transactionIds.single()))
+        assertEquals(267_300L, balanceOf(ccbId))
+
+        val mCcbLong = ok("用中国建设银行储蓄卡买书88元")
+        assertEquals(ccbId, assets.getAssetIdForTransaction(mCcbLong.transactionIds.single()))
+        assertEquals(258_500L, balanceOf(ccbId))
+
+        val mPingan = ok("平安卡买了鼠标垫29")
+        assertEquals(pinganId, assets.getAssetIdForTransaction(mPingan.transactionIds.single()))
+        assertEquals(147_100L, balanceOf(pinganId))
+
+        val mLeadingAmount = ok("支付宝花了120买书")
+        assertEquals(alipayId, assets.getAssetIdForTransaction(mLeadingAmount.transactionIds.single()))
+        assertEquals(68_000L, balanceOf(alipayId))
+
+        // 2. 同银行储蓄卡与信用卡：明确卡型精准消歧扣款，泛称「招行卡」不盲猜
+        val mCmbCredit = ok("招行信用卡买了鞋399")
+        assertEquals(cmbCreditId, assets.getAssetIdForTransaction(mCmbCredit.transactionIds.single()))
+        assertEquals(-39_900L, balanceOf(cmbCreditId))
+
+        val mCmbDebit = ok("招行储蓄卡买了水果35")
+        assertEquals(cmbDebitId, assets.getAssetIdForTransaction(mCmbDebit.transactionIds.single()))
+        assertEquals(196_500L, balanceOf(cmbDebitId))
+
+        val mCmbAmbiguous = ok("招行卡吃了午饭32")
+        assertNull(assets.getAssetIdForTransaction(mCmbAmbiguous.transactionIds.single()))
+
+        // 3. 普通名词/地名/商号防误匹配：交通费/光大超市不应误绑银行卡
+        val cebId = assets.createAccount("光大银行", AssetAccountKind.BANK_CARD, 100_000)
+        val mTraffic = ok("交通费30")
+        assertNull(assets.getAssetIdForTransaction(mTraffic.transactionIds.single()))
+        assertEquals(100_000L, balanceOf(bocomId))
+
+        val mShop = ok("光大超市买菜50")
+        assertNull(assets.getAssetIdForTransaction(mShop.transactionIds.single()))
+        assertEquals(100_000L, balanceOf(cebId))
+
+        // 3b. 「支付宝余额」消费端到端放行并扣款（不被 AssetTools 截胡为查余额）；句尾与句中账户离线绑定
+        val mWalletSpend = ok("支付宝余额买了蓝牙耳机210")
+        assertEquals(alipayId, assets.getAssetIdForTransaction(mWalletSpend.transactionIds.single()))
+        assertEquals(47_000L, balanceOf(alipayId))
+
+        val mTrailing = ok("买充电器65支付宝")
+        assertEquals(alipayId, assets.getAssetIdForTransaction(mTrailing.transactionIds.single()))
+        assertEquals(40_500L, balanceOf(alipayId))
+
+        val mEmbedded = ok("在星巴克用建行卡买咖啡28")
+        assertEquals(ccbId, assets.getAssetIdForTransaction(mEmbedded.transactionIds.single()))
+        assertEquals(255_700L, balanceOf(ccbId))
+
+        // 3c. 单张储蓄卡存在时，明确说「建行信用卡」绝不错扣储蓄卡；显式卡型银行卡（如「光大卡」）正常扣款
+        val mWrongCardKind = ok("建行信用卡买外套419")
+        assertNull(assets.getAssetIdForTransaction(mWrongCardKind.transactionIds.single()))
+        assertEquals(255_700L, balanceOf(ccbId))
+
+        val mCebCard = ok("光大卡买水果36")
+        assertEquals(cebId, assets.getAssetIdForTransaction(mCebCard.transactionIds.single()))
+        assertEquals(96_400L, balanceOf(cebId))
+
+        // 4. 云端路径：简称原话「建行」接受模型返回「建行卡」；4位金额不被误当尾号；支付宝余额端到端放行；多笔共享单一账户自动补绑扣款
+        val config = AiConfig(key = "fixture", auto = true)
+        fun makeCloudAi(entries: JSONArray): BillioAi {
+            val args = JSONObject().put("entries", entries)
+            return BillioAi(db, { config }, ToolGateway(Transport { _, body ->
+                if (body.getJSONArray("messages").length() == 2) tool("create_transactions", args)
+                else response(JSONObject().put("content", "已入账。"))
+            }), { now })
+        }
+        ai = makeCloudAi(JSONArray().put(
+            JSONObject().put("direction", "EXPENSE").put("note", "耳机").put("amount", "150")
+                .put("date", day.toString()).put("category", "购物/数码").put("account", "建行卡")
+        ))
+        val pCcb = requireNotNull(ai.send("建行买了耳机150块").proposal)
+        assertTrue(pCcb.text, pCcb.text.contains("建设银行"))
+        val rCcb = requireNotNull(ai.confirm(pCcb.id).reply)
+        assertEquals(ccbId, assets.getAssetIdForTransaction(rCcb.transactionIds.single()))
+        assertEquals(240_700L, balanceOf(ccbId))
+
+        // 4 位消费金额紧跟卡名后不被误删为尾号
+        ai = makeCloudAi(JSONArray().put(
+            JSONObject().put("direction", "EXPENSE").put("note", "买耳机").put("amount", "1500")
+                .put("date", day.toString()).put("category", "购物/数码").put("account", "建行卡")
+        ))
+        val pFourDigit = requireNotNull(ai.send("用建行卡 1500 元买耳机").proposal)
+        val rFourDigit = requireNotNull(ai.confirm(pFourDigit.id).reply)
+        assertEquals(ccbId, assets.getAssetIdForTransaction(rFourDigit.transactionIds.single()))
+        assertEquals(90_700L, balanceOf(ccbId))
+
+        // 云端路径「支付宝余额」消费不被 AssetTools 拦截
+        ai = makeCloudAi(JSONArray().put(
+            JSONObject().put("direction", "EXPENSE").put("note", "耳机").put("amount", "80")
+                .put("date", day.toString()).put("category", "购物/数码").put("account", "支付宝")
+        ))
+        val pWalletCloud = requireNotNull(ai.send("支付宝余额买了耳机80").proposal)
+        val rWalletCloud = requireNotNull(ai.confirm(pWalletCloud.id).reply)
+        assertEquals(alipayId, assets.getAssetIdForTransaction(rWalletCloud.transactionIds.single()))
+        assertEquals(32_500L, balanceOf(alipayId))
+
+        // 尾号防幻觉：原话说农行尾号6688，模型幻觉返回招商银行6688时绝不错绑到招商银行
+        ai = makeCloudAi(JSONArray().put(
+            JSONObject().put("direction", "EXPENSE").put("note", "咖啡").put("amount", "20")
+                .put("date", day.toString()).put("category", "饮品/咖啡").put("account", "招商银行6688")
+        ))
+        val pHallucinatedBank = requireNotNull(ai.send("用农行尾号6688买咖啡20").proposal)
+        val rHallucinatedBank = requireNotNull(ai.confirm(pHallucinatedBank.id).reply)
+        assertNull(assets.getAssetIdForTransaction(rHallucinatedBank.transactionIds.single()))
+
+        ai = makeCloudAi(JSONArray()
+            .put(JSONObject().put("direction", "EXPENSE").put("note", "耳机").put("amount", "100").put("date", day.toString()))
+            .put(JSONObject().put("direction", "EXPENSE").put("note", "数据线").put("amount", "30").put("date", day.toString()))
+        )
+        val pMulti = requireNotNull(ai.send("用支付宝买了耳机100，又买了数据线30").proposal)
+        val rMulti = requireNotNull(ai.confirm(pMulti.id).reply)
+        assertEquals(listOf(alipayId, alipayId), rMulti.transactionIds.map { assets.getAssetIdForTransaction(it) })
+        assertEquals(19_500L, balanceOf(alipayId))
+    }
 }

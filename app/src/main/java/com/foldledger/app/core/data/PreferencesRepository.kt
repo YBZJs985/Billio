@@ -33,6 +33,7 @@ interface UserPreferencesStore {
     val livingCostIncludeOneOff: Flow<Boolean> get() = flowOf(false)
     val budget: Flow<MonthlyBudget> get() = flowOf(MonthlyBudget())
     suspend fun saveBudget(budget: MonthlyBudget) = Unit
+    suspend fun saveMonthStartDay(firstDay: Int) = Unit
     val runwaySettings: Flow<RunwaySettings> get() = flowOf(RunwaySettings())
     val activeLedgerId: Flow<Long> get() = flowOf(0L)
     val claimEntryEnabled: Flow<Boolean> get() = flowOf(false)
@@ -105,6 +106,13 @@ class PreferencesRepository(private val context: Context) : UserPreferencesStore
         context.settingsDataStore.edit {
             it[Keys.BUDGET] = budget.amount
             it[Keys.BUDGET_DAY] = budget.firstDay.toLong()
+        }
+    }
+
+    override suspend fun saveMonthStartDay(firstDay: Int) {
+        val clamped = com.foldledger.app.core.model.BillingMonthCycle.clampFirstDay(firstDay)
+        context.settingsDataStore.edit {
+            it[Keys.BUDGET_DAY] = clamped.toLong()
         }
     }
 

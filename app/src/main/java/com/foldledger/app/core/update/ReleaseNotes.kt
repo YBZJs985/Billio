@@ -29,7 +29,8 @@ internal fun needsHistory(current: String, latest: String): Boolean {
 private fun shortNotes(raw: String): List<String> = raw.lineSequence()
     .map { it.trim().trimStart('•','-','·','*',' ','#').replace("**","") }
     .filter { it.isNotBlank() && !it.contains("://") &&
-        !Regex("""(?i)^(sha|apk|build|versionCode|下载|安装说明|更新日志|更新内容|v?\d+\.\d+\.\d+$)""").containsMatchIn(it) }
+        !Regex("""(?i)^(?:(?:sha256|sha|apk|build|versionCode|下载|安装说明|更新日志|更新内容|蓝奏云|备用下载|国内加速|cloudflare\s*加速|cf\s*加速)(?:[：:\s]|$)|v?\d+\.\d+\.\d+$)""").containsMatchIn(it) &&
+        !Regex("""^(?:访问|网盘|备用|提取)?(?:密码|提取码)(?:[：:\s]|$)""").containsMatchIn(it) }
     .map { it.substringBefore("。").trim().let { line -> if (line.length > 48) line.take(47) + "…" else line } }
     .filter { it.isNotBlank() }.distinct().toList()
 

@@ -59,5 +59,8 @@ data class MonthCalendarSnapshot(
     val selectedDayIncomeMinor: Long,
     val selectedDayGroups: List<PreviewDayGroup>,
     val monthExpenseMinor: Long = 0L,
-    val monthIncomeMinor: Long = 0L
+    val monthIncomeMinor: Long = 0L,
+    val periodStart: LocalDate = yearMonth.toJavaYearMonth().atDay(1),
+    val periodEnd: LocalDate = yearMonth.toJavaYearMonth().atEndOfMonth(),
+    val cycleStartDay: Int = 1
 )

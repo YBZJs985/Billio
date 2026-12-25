@@ -49,18 +49,21 @@ internal fun Shape.breakpoint(): Pair<Int, Int> = when (this) {
 internal enum class Period(val label: String) {
     DAY("今日"), WEEK("本周"), MONTH("本月"), YEAR("今年");
 
-    fun bounds(today: LocalDate, zone: ZoneId): Pair<Long, Long> {
-        val start = when (this) {
-            DAY -> today
-            WEEK -> today.minusDays(today.dayOfWeek.value - 1L)
-            MONTH -> today.withDayOfMonth(1)
-            YEAR -> today.withDayOfYear(1)
-        }
-        val end = when (this) {
-            DAY -> start.plusDays(1)
-            WEEK -> start.plusWeeks(1)
-            MONTH -> start.plusMonths(1)
-            YEAR -> start.plusYears(1)
+    fun bounds(today: LocalDate, zone: ZoneId, monthStartDay: Int = 1): Pair<Long, Long> {
+        val (start, end) = when (this) {
+            DAY -> today to today.plusDays(1)
+            WEEK -> {
+                val s = today.minusDays(today.dayOfWeek.value - 1L)
+                s to s.plusWeeks(1)
+            }
+            MONTH -> {
+                val billingMonth = com.foldledger.app.core.model.BillingMonthCycle.monthOf(today, monthStartDay)
+                com.foldledger.app.core.model.BillingMonthCycle.bounds(billingMonth, monthStartDay)
+            }
+            YEAR -> {
+                val s = today.withDayOfYear(1)
+                s to s.plusYears(1)
+            }
         }
         return start.atStartOfDay(zone).toInstant().toEpochMilli() to end.atStartOfDay(zone).toInstant().toEpochMilli()
     }

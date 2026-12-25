@@ -86,6 +86,9 @@ internal fun AppUpdateHost(model: AppUpdateViewModel, content: @Composable () ->
             (page as? UpdateState.InstallRetry)?.message,
             onClose={ if(loading!=null) model.cancelDownload() else model.dismiss() },
             onSkip=model::skip, pageUrl=release?.releasePage,
+            backupUrl=release?.backupUrl, backupCode=release?.backupCode,
+            mirrorLabel=release?.mirrorSourceLabel() ?: "GH-Proxy",
+            onExternalLink=model::leftForExternal,
             beta=release?.channel == UpdateChannel.BETA_PGYER,
             route=route.takeIf { release?.mirrorUrl()!=null }, onRoute={ route=it }) {
             when(page) {
@@ -132,7 +135,9 @@ private fun mb(n:Long)=String.format(Locale.ROOT,"%.1f",n/1_000_000.0)
 internal fun UpgradeCard(version:String,size:Long?,notes:String,loading:UpdateState.Downloading?,
     required:Boolean,failed:Boolean,permission:Boolean,installed:Boolean,error:String?,
     onClose:()->Unit,onSkip:()->Unit,pageUrl:String?=null,beta:Boolean=false,
-    route:DownloadRoute?=null,onRoute:(DownloadRoute)->Unit={},onPrimary:()->Unit) {
+    route:DownloadRoute?=null,onRoute:(DownloadRoute)->Unit={},
+    backupUrl:String?=null,backupCode:String?=null,mirrorLabel:String="GH-Proxy",
+    onExternalLink:()->Unit={},onPrimary:()->Unit) {
     Dialog(onDismissRequest=onClose,properties=DialogProperties(!required,!required,usePlatformDefaultWidth=false)) {
         val view=LocalView.current
         SideEffect { (view.parent as? DialogWindowProvider)?.window?.setDimAmount(.38f) }
@@ -204,13 +209,16 @@ internal fun UpgradeCard(version:String,size:Long?,notes:String,loading:UpdateSt
                 }
                 if (route != null && !installed) {
                     if (loading == null) {
+                        val routeLabels = DownloadRoute.entries.map { option ->
+                            if (option == DownloadRoute.MIRROR && mirrorLabel == "Cloudflare") "Cloudflare" else option.label
+                        }
                         com.foldledger.app.ui.components.FoldLedgerSegmentedPill(
-                            DownloadRoute.entries.map { it.label }, route.ordinal,
+                            routeLabels, route.ordinal,
                             { onRoute(DownloadRoute.entries[it]) }, Modifier.padding(top=12.dp).fillMaxWidth())
                     } else {
                         val line = when (loading.route) {
                             DownloadRoute.AUTO -> "正在选择下载线路"
-                            DownloadRoute.MIRROR -> "加速下载 · GH-Proxy"
+                            DownloadRoute.MIRROR -> "加速下载 · $mirrorLabel"
                             DownloadRoute.DIRECT -> "GitHub 直连"
                         }
                         Text(line, Modifier.padding(top=12.dp), color=U.light, fontSize=12.sp)
@@ -236,10 +244,57 @@ internal fun UpgradeCard(version:String,size:Long?,notes:String,loading:UpdateSt
                     Text(when { failed -> "重试下载"; permission -> "去开启并安装"; installed -> "立即安装"; else -> "立即更新" },
                         color=U.ink,fontWeight=FontWeight.Bold,fontSize=16.sp)
                 }
+                if (backupUrl != null && !installed && loading == null) {
+                    val handler = androidx.compose.ui.platform.LocalUriHandler.current
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(U.button)
+                            .border(1.dp, U.rule, U.button)
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                if (!backupCode.isNullOrBlank()) {
+                                    runCatching {
+                                        context.getSystemService(android.content.ClipboardManager::class.java)
+                                            ?.setPrimaryClip(android.content.ClipData.newPlainText("billio-backup-code", backupCode))
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "已复制蓝奏云密码 $backupCode",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                                onExternalLink()
+                                if (runCatching { handler.openUri(backupUrl) }.isFailure) {
+                                    runCatching {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "无法打开浏览器，请检查系统浏览器设置",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val label = if (backupCode.isNullOrBlank()) "蓝奏云备用下载" else "蓝奏云备用下载（密码 $backupCode）"
+                        Text(label, color = U.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
                 if (failed && pageUrl != null) {
                     val handler = androidx.compose.ui.platform.LocalUriHandler.current
+                    val context = androidx.compose.ui.platform.LocalContext.current
                     Text("浏览器打开 Release", Modifier.clickable {
-                        runCatching { handler.openUri(pageUrl) }
+                        onExternalLink()
+                        if (runCatching { handler.openUri(pageUrl) }.isFailure) {
+                            runCatching {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "无法打开浏览器，请检查系统浏览器设置",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
                     }.padding(12.dp), color=U.ink, fontSize=14.sp)
                 }
                 if(!required || loading!=null) Box(Modifier.fillMaxWidth().height(40.dp).clickable(onClick=onClose),contentAlignment=Alignment.Center) {

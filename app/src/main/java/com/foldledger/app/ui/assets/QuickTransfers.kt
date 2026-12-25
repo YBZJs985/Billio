@@ -54,15 +54,15 @@ internal val LocalQuickTransfer = compositionLocalOf { false }
 internal val LocalTransferRows = compositionLocalOf<List<AssetTransferEntity>> { emptyList() }
 
 @Composable
-internal fun monthTransfers(db: FoldLedgerDatabase, month: YearMonthKey, book: Long): List<AssetTransferEntity> {
+internal fun monthTransfers(db: FoldLedgerDatabase, month: YearMonthKey, book: Long, firstDay: Int = 1): List<AssetTransferEntity> {
     // Transfers are portfolio movements, with no per-book association or effect on totals.
     if (book != 0L) return emptyList()
     val zone = ZoneId.systemDefault()
-    return key(month, zone) {
-        val flow = remember(db, month, zone) {
-            val first = month.toJavaYearMonth().atDay(1)
-            db.assetAccountDao().monthTransfers(first.atStartOfDay(zone).toInstant().toEpochMilli(),
-                first.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli())
+    return key(month, zone, firstDay) {
+        val flow = remember(db, month, zone, firstDay) {
+            val (start, end) = com.foldledger.app.core.model.BillingMonthCycle.bounds(month.toJavaYearMonth(), firstDay)
+            db.assetAccountDao().monthTransfers(start.atStartOfDay(zone).toInstant().toEpochMilli(),
+                end.atStartOfDay(zone).toInstant().toEpochMilli())
         }
         flow.collectAsStateWithLifecycle(initialValue = emptyList()).value
     }
@@ -71,15 +71,15 @@ internal fun monthTransfers(db: FoldLedgerDatabase, month: YearMonthKey, book: L
 internal val LocalSavingRows = compositionLocalOf<List<SavingEntry>> { emptyList() }
 
 @Composable
-internal fun monthSavings(db: FoldLedgerDatabase, month: YearMonthKey, book: Long): List<SavingEntry> {
+internal fun monthSavings(db: FoldLedgerDatabase, month: YearMonthKey, book: Long, firstDay: Int = 1): List<SavingEntry> {
     // Transfers are portfolio movements, with no per-book association or effect on totals.
     if (book != 0L) return emptyList()
     val zone = ZoneId.systemDefault()
-    return key(month, zone) {
-        val flow = remember(db, month, zone) {
-            val first = month.toJavaYearMonth().atDay(1)
-            db.assetAccountDao().monthSavings(first.atStartOfDay(zone).toInstant().toEpochMilli(),
-                first.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli())
+    return key(month, zone, firstDay) {
+        val flow = remember(db, month, zone, firstDay) {
+            val (start, end) = com.foldledger.app.core.model.BillingMonthCycle.bounds(month.toJavaYearMonth(), firstDay)
+            db.assetAccountDao().monthSavings(start.atStartOfDay(zone).toInstant().toEpochMilli(),
+                end.atStartOfDay(zone).toInstant().toEpochMilli())
         }
         flow.collectAsStateWithLifecycle(initialValue = emptyList()).value
     }

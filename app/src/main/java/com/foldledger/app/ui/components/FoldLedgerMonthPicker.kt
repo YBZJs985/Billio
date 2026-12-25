@@ -69,7 +69,8 @@ import com.foldledger.app.ui.designpreview.previewIcon
 internal data class MonthPickerSelection(
     val selectedMonth: YearMonthKey,
     val onSelectMonth: (YearMonthKey) -> Unit,
-    val onResetToCurrent: () -> Unit
+    val onResetToCurrent: () -> Unit,
+    val currentMonth: YearMonthKey = YearMonthKey.from(java.time.YearMonth.now())
 )
 
 internal data class MonthSummary(
@@ -229,6 +230,9 @@ private fun MonthPickerPopup(selection: MonthPickerSelection, anchor: IntRect, o
     if (!open && (reduceMotion || visible.isIdle)) return
     var year by remember { mutableIntStateOf(selection.selectedMonth.year) }
     var yearPicker by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(open, selection.selectedMonth) {
+        if (open) year = selection.selectedMonth.year
+    }
     val density = LocalDensity.current
     val position = remember(density) {
         with(density) { MonthPickerPosition(gap = 6.dp.roundToPx(), margin = 8.dp.roundToPx()) }
@@ -245,7 +249,7 @@ private fun MonthPickerPopup(selection: MonthPickerSelection, anchor: IntRect, o
                 .map { MonthSummary(expenseMinor = it, incomeMinor = 0L) }
         }
     }
-    val now = java.time.YearMonth.now()
+    val now = selection.currentMonth.toJavaYearMonth()
     val enter = if (reduceMotion) 0 else FoldLedgerMotion.MonthOpenMs * playback
     val exit = if (reduceMotion) 0 else FoldLedgerMotion.MonthCloseMs * playback
     val origin = TransformOrigin(0f, 0f)

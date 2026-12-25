@@ -408,8 +408,12 @@ fun RedesignMonthlyHero(
         compact -> 36.sp
         else -> 40.sp
     }
-    val bars = remember(dayGroups, yearText, monthText) {
-        ledgerDays(yearText, monthText, dayGroups)
+    val monthStartDay = LocalMonthStartDay.current
+    val bars = remember(dayGroups, yearText, monthText, monthStartDay) {
+        ledgerDays(yearText, monthText, dayGroups, monthStartDay)
+    }
+    val barDates = remember(yearText, monthText, monthStartDay) {
+        ledgerDayDates(yearText, monthText, monthStartDay)
     }
     val externalBarsState = LocalHeroBarsState.current
     var localBarsExpanded by rememberSaveable { mutableStateOf(true) }
@@ -539,6 +543,7 @@ fun RedesignMonthlyHero(
                 ) {
                     DailyExpenseBars(
                         days = bars,
+                        dates = barDates,
                         monthText = monthText,
                         compactHeight = if (embeddedInk) 28.dp else 24.dp,
                         modifier = Modifier
@@ -587,15 +592,34 @@ internal fun HeroCornerMascotLogo(
     CornerFriend(compact, modifier)
 }
 
-internal fun ledgerDays(yearText: String, monthText: String, groups: List<PreviewDayGroup>): List<Long> {
+internal val LocalMonthStartDay = androidx.compose.runtime.compositionLocalOf { 1 }
+
+internal fun ledgerDayDates(yearText: String, monthText: String, firstDay: Int = 1): List<java.time.LocalDate> {
     val month = runCatching {
         java.time.YearMonth.of(yearText.toInt(), monthText.removeSuffix("月").toInt())
     }.getOrNull() ?: return emptyList()
-    val values = MutableList(month.lengthOfMonth()) { 0L }
+    val (start, endExclusive) = com.foldledger.app.core.model.BillingMonthCycle.bounds(month, firstDay)
+    val count = java.time.temporal.ChronoUnit.DAYS.between(start, endExclusive).toInt()
+    return List(count) { start.plusDays(it.toLong()) }
+}
+
+internal fun ledgerDays(
+    yearText: String,
+    monthText: String,
+    groups: List<PreviewDayGroup>,
+    firstDay: Int = 1
+): List<Long> {
+    val month = runCatching {
+        java.time.YearMonth.of(yearText.toInt(), monthText.removeSuffix("月").toInt())
+    }.getOrNull() ?: return emptyList()
+    val (start, endExclusive) = com.foldledger.app.core.model.BillingMonthCycle.bounds(month, firstDay)
+    val count = java.time.temporal.ChronoUnit.DAYS.between(start, endExclusive).toInt()
+    val values = MutableList(count) { 0L }
     for (group in groups) {
-        if (!group.dateKey.startsWith("$month-")) continue
-        val day = group.dateKey.substringAfterLast('-').toIntOrNull() ?: continue
-        if (day in 1..values.size) values[day - 1] = group.dayExpenseMinor
+        val date = runCatching { java.time.LocalDate.parse(group.dateKey) }.getOrNull() ?: continue
+        if (date.isBefore(start) || !date.isBefore(endExclusive)) continue
+        val idx = java.time.temporal.ChronoUnit.DAYS.between(start, date).toInt()
+        if (idx in values.indices) values[idx] = group.dayExpenseMinor
     }
     return values.takeIf { it.any { amount -> amount > 0 } }.orEmpty()
 }
@@ -614,6 +638,7 @@ internal fun dailyBarVisualFraction(amountMinor: Long, peakMinor: Long): Float {
 @Composable
 private fun DailyExpenseBars(
     days: List<Long>,
+    dates: List<java.time.LocalDate> = emptyList(),
     monthText: String,
     compactHeight: Dp,
     modifier: Modifier
@@ -641,14 +666,23 @@ private fun DailyExpenseBars(
             growth.animateTo(1f, FoldLedgerMotion.settle(FoldLedgerMotion.BarsMs))
         }
     }
-    val captions = remember(inspectedIdx, days, monthText, activeDailyAvg, peak, peakDayIdx) {
+    val captions = remember(inspectedIdx, days, dates, monthText, activeDailyAvg, peak, peakDayIdx) {
         val selected = inspectedIdx?.takeIf { it in days.indices }
+        val crossMonth = dates.isNotEmpty() && dates.first().monthValue != dates.last().monthValue
         if (selected != null) {
-            listOf("${monthText}${selected + 1}日 · ${MoneyFormatter.formatDisplay(days[selected])}")
+            val d = dates.getOrNull(selected)
+            val label = if (d != null) "${d.monthValue}月${d.dayOfMonth}日" else "${monthText}${selected + 1}日"
+            listOf("$label · ${MoneyFormatter.formatDisplay(days[selected])}")
         } else {
+            val peakDate = dates.getOrNull(peakDayIdx)
+            val peakLabel = when {
+                peakDate != null && crossMonth -> "${peakDate.monthValue}/${peakDate.dayOfMonth}最高"
+                peakDate != null -> "${peakDate.dayOfMonth}日最高"
+                else -> "${peakDayIdx + 1}日最高"
+            }
             listOf(
                 "$activeDaysCount 个消费日 · 日均 ${MoneyFormatter.formatDisplay(activeDailyAvg)}",
-                "${peakDayIdx + 1}日最高 ${MoneyFormatter.formatDisplay(peak)}"
+                "$peakLabel ${MoneyFormatter.formatDisplay(peak)}"
             )
         }
     }

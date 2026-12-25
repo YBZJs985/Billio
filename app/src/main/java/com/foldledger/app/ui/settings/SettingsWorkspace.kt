@@ -25,7 +25,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,7 +37,11 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import com.foldledger.app.ui.ledger.CategoryParentScroll
+import com.foldledger.app.ui.ledger.LocalCategoryParentScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -322,6 +328,19 @@ internal fun SettingsWorkspace(
                 var subTopDpValue by rememberSaveable { mutableFloatStateOf(0f) }
                 val subTopDp = subTopDpValue.dp
                 val subTopOcclusion = flEffectiveTopEdgeOcclusion(subTopDp)
+                val parentScroll = if (sub == SettingsSection.CATEGORIES) {
+                    remember(subScroll) { CategoryParentScroll(subScroll) }
+                } else {
+                    null
+                }
+                if (parentScroll != null) {
+                    val topInsetPx = with(density) { subTopOcclusion.toPx() }
+                    val bottomInsetPx = with(density) { bottomEdgeOcclusion.toPx() }
+                    SideEffect {
+                        parentScroll.topInsetPx = topInsetPx
+                        parentScroll.bottomInsetPx = bottomInsetPx
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -333,6 +352,16 @@ internal fun SettingsWorkspace(
                             .widthIn(max = if (sub == SettingsSection.AI) 504.dp else 720.dp)
                             .fillMaxWidth()
                             .fillMaxHeight()
+                            .then(
+                                if (parentScroll != null) {
+                                    Modifier.onGloballyPositioned { coords ->
+                                        parentScroll.viewportTopInRoot = coords.positionInRoot().y
+                                        parentScroll.viewportHeightPx = coords.size.height.toFloat()
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .testTag("settings_subpage_${sub.name.lowercase()}")
                     ) {
                         Column(
@@ -349,11 +378,13 @@ internal fun SettingsWorkspace(
                                 .padding(top = subTopDp, bottom = bottomPad),
                             verticalArrangement = Arrangement.spacedBy(FoldLedgerWorkspaceTokens.CardGap)
                         ) {
-                            SettingsSectionDetailPane(
-                                section = sub,
-                                callbacks = callbacks,
-                                fillDualHeight = false
-                            )
+                            CompositionLocalProvider(LocalCategoryParentScroll provides parentScroll) {
+                                SettingsSectionDetailPane(
+                                    section = sub,
+                                    callbacks = callbacks,
+                                    fillDualHeight = false
+                                )
+                            }
                         }
                         Box(Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
                             if (subTopDp > 0.dp) {

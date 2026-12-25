@@ -5,6 +5,8 @@ import com.foldledger.app.core.designsystem.CategoryIconAssetLoader
 import com.foldledger.app.core.designsystem.CategoryIconRegistry
 import com.foldledger.app.core.data.InsightOverviewRepository
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import com.foldledger.app.ui.designpreview.redesign.LocalBillFlash
 import com.foldledger.app.ui.components.LocalMonthSpend
@@ -239,7 +241,15 @@ fun LedgerRealApp(
     )
     val reportFactory = remember(appContainer) {
         viewModelFactory {
-            initializer { StatisticsReportViewModel(StatisticsReportRepository(appContainer.database), createSavedStateHandle()) }
+            initializer {
+                StatisticsReportViewModel(
+                    StatisticsReportRepository(appContainer.database),
+                    createSavedStateHandle(),
+                    monthStartDayFlow = appContainer.preferencesRepository.budget
+                        .map { it.firstDay }
+                        .distinctUntilChanged()
+                )
+            }
         }
     }
     val reportViewModel: StatisticsReportViewModel = viewModel(factory = reportFactory)
@@ -1038,10 +1048,16 @@ fun LedgerRealApp(
                     kotlinx.coroutines.delay(1300L)
                     ledgerViewModel.changedBill.compareAndSet(event, null)
                 }
+                val monthStartDay by ledgerViewModel.monthStartDay.collectAsStateWithLifecycle()
+                var monthStartDayDialogOpen by rememberSaveable { mutableStateOf(false) }
+                val currentBillingMonth = com.foldledger.app.core.model.YearMonthKey.from(
+                    com.foldledger.app.core.model.BillingMonthCycle.monthOf(java.time.LocalDate.now(), monthStartDay)
+                )
                 val monthPicker = MonthPickerSelection(
                     uiState.selectedMonth,
                     ledgerViewModel::selectMonth,
-                    ledgerViewModel::resetToCurrentMonth
+                    ledgerViewModel::resetToCurrentMonth,
+                    currentMonth = currentBillingMonth
                 )
                 val detailOnLeft = baseSpec.isDualPane && activeTabIndex == 0 && screenKey == "main" && (featurePage == null || featurePage == FeatureCard.ASSETS)
                 val billOverlay: @Composable (Boolean) -> Unit = { embedded ->
@@ -1244,8 +1260,14 @@ fun LedgerRealApp(
                                         onShiftMonth = ledgerViewModel::shiftMonth,
                                         onSelectDate = ledgerViewModel::selectCalendarDate,
                                         onSelectTransaction = { tx -> actionTargetTx = tx },
-                                        onClose = ledgerViewModel::closeCalendar
+                                        onClose = ledgerViewModel::closeCalendar,
+                                        onOpenStartDay = { monthStartDayDialogOpen = true }
                                     )
+                                    if (monthStartDayDialogOpen) {
+                                        com.foldledger.app.ui.insights.MonthStartDayDialog {
+                                            monthStartDayDialogOpen = false
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1272,8 +1294,8 @@ fun LedgerRealApp(
 
                         else -> CompositionLocalProvider(
                             LocalQuickTransfer provides ledgerViewModel.transferAvailable,
-                            com.foldledger.app.ui.assets.LocalSavingRows provides com.foldledger.app.ui.assets.monthSavings(appContainer.database, uiState.selectedMonth, uiState.activeLedgerId),
-                            LocalTransferRows provides monthTransfers(appContainer.database, uiState.selectedMonth, uiState.activeLedgerId),
+                            com.foldledger.app.ui.assets.LocalSavingRows provides com.foldledger.app.ui.assets.monthSavings(appContainer.database, uiState.selectedMonth, uiState.activeLedgerId, monthStartDay),
+                            LocalTransferRows provides monthTransfers(appContainer.database, uiState.selectedMonth, uiState.activeLedgerId, monthStartDay),
                             LocalBillFlash provides changed,
                             LocalMonthSpend provides ledgerViewModel::pickerExpenses,
                             LocalMonthSummary provides ledgerViewModel::pickerMonthSummaries,
@@ -1294,6 +1316,7 @@ fun LedgerRealApp(
                             }),
                             LocalHeroBarsState provides (heroBarsExpanded to toggleHeroBars),
                             LocalMonthPickerSelection provides monthPicker,
+                            com.foldledger.app.ui.designpreview.redesign.LocalMonthStartDay provides monthStartDay,
                             com.foldledger.app.ui.designpreview.redesign.LocalHistoricalNoteStats provides topNoteStats
                         ) {
                             com.foldledger.app.ui.designpreview.redesign.AiHost(appContainer, baseSpec.isDualPane,

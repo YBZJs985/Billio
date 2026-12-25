@@ -34,9 +34,12 @@ internal fun assetIntent(text: String, accounts: List<AssetAccountEntity>): Inte
             return AssetTool(POCKET_PAY, text, amount)
         }
     }
-    if (Regex("净资产|各张卡|各个账户|账户余额|总资产|总负债").containsMatchIn(input) ||
+    val walletBalanceSpend = Regex("(?:支付宝|微信)余额").containsMatchIn(input) &&
+        Regex("买了?|花了|花掉了?|付了|支付|消费|扣款|吃了?|喝了?|点了?|打了?|交了?|充了?|收了?|收到|入账").containsMatchIn(input) &&
+        !Regex("多少|还剩|查|看|有没有|吗|么|[?？]").containsMatchIn(input)
+    if (!walletBalanceSpend && (Regex("净资产|各张卡|各个账户|账户余额|总资产|总负债").containsMatchIn(input) ||
         ((known.isNotEmpty() || Regex("白条|花呗|信用卡").containsMatchIn(input)) &&
-            Regex("余额|还欠多少|还剩多少|多少钱|额度|待还|欠多少").containsMatchIn(input)))
+            Regex("余额|还欠多少|还剩多少|多少钱|额度|待还|欠多少").containsMatchIn(input))))
         return AssetTool(NET_WORTH, text)
     val action = Regex("还了|还款|还清|归还|偿还|充了|充值|转到|转入|转给|转了|转账|划到|用.+还[0-9]").containsMatchIn(input)
     if (!action || (known.isEmpty() && !Regex("花呗|白条|信用卡|饭卡|公交卡").containsMatchIn(input))) return null

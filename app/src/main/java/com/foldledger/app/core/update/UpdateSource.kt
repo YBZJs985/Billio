@@ -18,7 +18,10 @@ internal data class UpdateReleaseInfo(
     val required: Boolean,
     val channel: UpdateChannel = UpdateChannel.PUBLIC_GITHUB,
     val releasePage: String? = null,
-    val sha256: String? = null
+    val sha256: String? = null,
+    val r2Url: URL? = null,
+    val backupUrl: String? = null,
+    val backupCode: String? = null
 )
 
 internal typealias UpdateRelease = UpdateReleaseInfo
@@ -81,7 +84,60 @@ private val semver = Regex("""^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$""")
 private fun versionParts(value: String) = semver.matchEntire(value)?.groupValues?.drop(1)
     ?.map { it.toInt() } ?: throw IOException()
 
-internal fun parseGithub(json: JSONObject, current: Long, name: String): UpdateRelease? {
+private val r2ApkLink = Regex("""https://[A-Za-z0-9.-]+\.(?:r2|pages|workers)\.dev/[A-Za-z0-9_./-]+\.apk""")
+private val labeledCloudflareLink = Regex("""(?i)(?:cloudflare|cf|国内)\s*加速(?:下载)?[：:\s]*(https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+\.apk)""")
+private val lanzouLink = Regex("""https://[A-Za-z0-9-]+\.(?:lanzou[a-z]{0,2}|lanz[a-z])\.com/[A-Za-z0-9_/-]+""")
+private val labeledBackupLink = Regex("""(?:蓝奏云(?:备用下载)?|备用下载)[：:\s]*(https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+)""")
+private val backupPassword = Regex("""(?:提取码|访问密码|密码)[：:\s*`"'【\[]*([A-Za-z0-9]{4,8})""")
+private val safeApkFileName = Regex("""[A-Za-z0-9_.-]+\.apk""")
+
+internal fun parseR2Url(
+    notes: String,
+    assetFileName: String,
+    configuredBase: String = BuildConfig.R2_DOWNLOAD_BASE_URL
+): URL? {
+    val explicit = labeledCloudflareLink.find(notes)?.groupValues?.get(1) ?: r2ApkLink.find(notes)?.value
+    explicit?.let { found ->
+        return runCatching { URL(found).also(::requireUpdateHttps) }.getOrNull()
+    }
+    val base = configuredBase.trim().trimEnd('/')
+    if (base.isEmpty() || !safeApkFileName.matches(assetFileName)) return null
+    return runCatching {
+        val baseUrl = URL(base).also(::requireUpdateHttps)
+        if (baseUrl.query != null || baseUrl.ref != null) return null
+        URL("$base/$assetFileName").also(::requireUpdateHttps)
+    }.getOrNull()
+}
+
+internal fun parseBackupDownload(
+    notes: String,
+    configuredUrl: String = BuildConfig.BACKUP_DOWNLOAD_URL
+): Pair<String, String?>? {
+    val match = lanzouLink.find(notes) ?: labeledBackupLink.find(notes)
+    match?.let { found ->
+        val rawUrl = if (found.groupValues.size > 1 && found.groupValues[1].isNotEmpty()) found.groupValues[1] else found.value
+        val valid = runCatching { URL(rawUrl).also(::requireUpdateHttps).toExternalForm() }.getOrNull()
+            ?: return@let
+        val tail = notes.substring(found.range.last + 1, minOf(notes.length, found.range.last + 48))
+        val code = backupPassword.find(tail)?.groupValues?.get(1)
+        return valid to code
+    }
+    val raw = configuredUrl.trim()
+    if (raw.isEmpty()) return null
+    val parts = raw.split('|', limit = 2)
+    val urlText = parts[0].trim()
+    val valid = runCatching { URL(urlText).also(::requireUpdateHttps).toExternalForm() }.getOrNull() ?: return null
+    val code = parts.getOrNull(1)?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9]{4,8}")) }
+    return valid to code
+}
+
+internal fun parseGithub(
+    json: JSONObject,
+    current: Long,
+    name: String,
+    r2Base: String = BuildConfig.R2_DOWNLOAD_BASE_URL,
+    backupDefault: String = BuildConfig.BACKUP_DOWNLOAD_URL
+): UpdateRelease? {
     if (json.optBoolean("draft") || json.optBoolean("prerelease")) return null
     val tag = json.getString("tag_name").trim()
     val notes = json.optString("body").takeUnless { json.isNull("body") }.orEmpty()
@@ -106,11 +162,15 @@ internal fun parseGithub(json: JSONObject, current: Long, name: String): UpdateR
         if (it.host != "github.com") throw IOException()
     }
     val page = json.optString("html_url").takeIf { it.isNotBlank() }?.let { githubUrl(it).toString() }
+    val digest = apk.optString("digest").takeIf {
+        it.matches(Regex("sha256:[0-9a-fA-F]{64}"))
+    }?.substringAfter(':')?.lowercase()
+    val r2 = if (digest != null) parseR2Url(notes, apk.getString("name"), r2Base) else null
+    val backup = parseBackupDownload(notes, backupDefault)
     return UpdateRelease(build ?: 0L, tag.removePrefix("v"), notes.trim().take(6000),
         githubUrl(apk.getString("browser_download_url")), apk.optLong("size").takeIf { it > 0 },
-        false, releasePage = page, sha256 = apk.optString("digest").takeIf {
-            it.matches(Regex("sha256:[0-9a-fA-F]{64}"))
-        }?.substringAfter(':')?.lowercase())
+        false, releasePage = page, sha256 = digest, r2Url = r2,
+        backupUrl = backup?.first, backupCode = backup?.second)
 }
 
 internal class PgyerProxyUpdateSource(private val endpoint: String, private val password: String) : UpdateSource {

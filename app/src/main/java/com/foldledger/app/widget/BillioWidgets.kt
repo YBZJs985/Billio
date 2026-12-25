@@ -97,7 +97,10 @@ internal suspend fun frequentBill(db: com.foldledger.app.core.database.FoldLedge
 
 internal suspend fun readTotals(container: com.foldledger.app.core.di.AppContainer, period: Period,
     today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): Totals? {
-    val bounds = period.bounds(today, zone)
+    val startDay = if (period == Period.MONTH) {
+        runCatching { container.preferencesRepository.budget.first().firstDay }.getOrDefault(1)
+    } else 1
+    val bounds = period.bounds(today, zone, startDay)
     val range = bounds.first to minOf(bounds.second, System.currentTimeMillis() + 1L)
     return runCatching {
         container.database.withTransaction {

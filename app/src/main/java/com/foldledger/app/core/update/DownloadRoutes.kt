@@ -13,10 +13,13 @@ internal enum class DownloadRoute(val label: String) {
 // Only public, unsigned release URLs with a digest from the original GitHub API.
 internal fun UpdateRelease.mirrorUrl(): URL? {
     if (channel != UpdateChannel.PUBLIC_GITHUB || sha256 == null) return null
+    r2Url?.let { return it }
     val url = downloadUrl.toExternalForm()
     if (!Regex("https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+[.]apk").matches(url)) return null
     return URL("https://gh-proxy.com/$url")
 }
+
+internal fun UpdateRelease.mirrorSourceLabel(): String = if (r2Url != null) "Cloudflare" else "GH-Proxy"
 
 internal fun MessageDigest.checkApk(expected: String?) {
     if (expected == null) return

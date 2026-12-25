@@ -74,6 +74,43 @@ internal class BillioAi(private val db: FoldLedgerDatabase, private val settings
     }
     private data class Pending(val translation:Translation,val request:String,val day:LocalDate,val at:Long,val prior:Long?,val config:AiConfig,val trace:RequestTrace)
     private var pending:Pending?=null
+    private suspend fun activeCategoryPaths(): List<String> {
+        val all = db.categoryDao().getAllActiveOnce()
+        fun pathsFor(type: com.foldledger.app.core.model.TransactionType, limit: Int): List<String> {
+            val typed = all.filter { it.type == type }
+            val primaries = typed.filter { it.parentId == null }.sortedBy { it.sortOrder }
+            val childrenByParent = typed.filter { it.parentId != null }.groupBy { it.parentId }
+            val list = mutableListOf<String>()
+            for (primary in primaries) {
+                val children = childrenByParent[primary.id].orEmpty().sortedBy { it.sortOrder }
+                if (children.isEmpty()) list += primary.name
+                else children.forEach { child -> list += "${primary.name}/${child.name}" }
+            }
+            return list.distinct().take(limit)
+        }
+        val sections = mutableListOf<String>()
+        pathsFor(com.foldledger.app.core.model.TransactionType.EXPENSE, 65)
+            .takeIf { it.isNotEmpty() }?.let { sections += "支出：" + it.joinToString("、") }
+        pathsFor(com.foldledger.app.core.model.TransactionType.INCOME, 15)
+            .takeIf { it.isNotEmpty() }?.let { sections += "收入：" + it.joinToString("、") }
+        return sections
+    }
+
+    private suspend fun previewText(i: Intent): String {
+        if (i !is Record) return preview(i)
+        val actions = LedgerActions(db, clock(), zone())
+        val activeAccounts = if (i.entries.any { !it.account.isNullOrBlank() }) {
+            db.assetAccountDao().getAllAccountsOnce().filterNot { it.isArchived }
+        } else emptyList()
+        return i.entries.map { entry ->
+            val (catLabel, accountLabel) = actions.previewEntryLabels(entry, activeAccounts)
+            entry.day.toString()+(if(entry.type.name=="INCOME") " 收入 " else " 支出 ")+entry.note+" "+money(entry.cents)+" · "+catLabel+
+                (accountLabel?.let { " · "+it } ?: "")+
+                (if(entry.offset>0) (if(entry.aa) " AA 返款 " else " 退款 ")+money(entry.offset) else "")+
+                (entry.cycle?.let { cycle -> " · "+cycle.label+(if(entry.remind) " · 提前一天提醒" else "") } ?: "")
+        }.joinToString()
+    }
+
     private fun preview(i:Intent)=when(i) {
         is Record -> i.entries.joinToString { it.day.toString()+(if(it.type.name=="INCOME") " 收入 " else " 支出 ")+it.note+" "+money(it.cents)+" · "+it.category+
             (if(it.offset>0) (if(it.aa) " AA 返款 " else " 退款 ")+money(it.offset) else "")+
@@ -146,8 +183,9 @@ internal class BillioAi(private val db: FoldLedgerDatabase, private val settings
                 }
                 trace.source=if(localModel==null) "cloud" else "device"
                 val context = previous?.takeIf { it.config == config && it.modelId==localModel }?.query
+                val categoryPaths = if (localModel == null) activeCategoryPaths() else emptyList()
                 val t=try {
-                    if(localModel==null) gateway.tracked(trace).translate(config,raw,today,context,trace)
+                    if(localModel==null) gateway.tracked(trace).translate(config,raw,today,context,trace,categoryPaths)
                     else requireNotNull(offline).translate(localModel,raw,today,context,trace)
                 }
                 catch(e:Clarify) {
@@ -163,11 +201,11 @@ internal class BillioAi(private val db: FoldLedgerDatabase, private val settings
                     if (asset.tool != INTERNAL && asset.tool != POCKET_PAY) return@withLock execute(raw, asset, request, trace)
                 }
                 if(localModel==null && t.intent is Lookup)
-                    return@withLock cloudQuery(config,t,today,context,request,trace)
+                    return@withLock cloudQuery(config,t,today,context,request,trace,categoryPaths)
                 if (t.intent is ChitChat || t.intent is Lookup)
-                    return@withLock execute(raw,t.intent,request,trace,t,config)
+                    return@withLock execute(raw,t.intent,request,trace,t,config,categoryPaths)
                 pending=Pending(t,request,today,clock(),store.lastChange()?.id,config,trace)
-                Turn(proposal=Proposal(request,preview(t.intent)))
+                Turn(proposal=Proposal(request,previewText(t.intent)))
             } catch (e:Clarify) {
                 trace.failure=e.reason
                 throw e
@@ -176,9 +214,9 @@ internal class BillioAi(private val db: FoldLedgerDatabase, private val settings
     }
 
     private suspend fun cloudQuery(config:AiConfig,first:Translation,today:LocalDate,context:Lookup?,
-                                   key:String,trace:RequestTrace):Turn {
+                                   key:String,trace:RequestTrace,categories: List<String> = emptyList()):Turn {
         val client=gateway.tracked(trace)
-        val history=client.messages(first.raw,today,context)
+        val history=client.messages(first.raw,today,context,categories)
         var step=first
         for(round in 1..3) {
             val query=step.intent as Lookup
@@ -217,7 +255,7 @@ internal class BillioAi(private val db: FoldLedgerDatabase, private val settings
         }
     }
 
-    private suspend fun execute(raw:String,intent:Intent,key:String,trace:RequestTrace,t:Translation?=null,config:AiConfig?=null):Turn {
+    private suspend fun execute(raw:String,intent:Intent,key:String,trace:RequestTrace,t:Translation?=null,config:AiConfig?=null,categories: List<String> = emptyList()):Turn {
         val source=trace.source
         val result=try {
             tools.execute(raw,intent,key,source)
@@ -236,7 +274,7 @@ internal class BillioAi(private val db: FoldLedgerDatabase, private val settings
             ensure(settings()==config,"配置已更改，已停止发送查询结果。")
             ensure(trace.deviceId==device?.current(),"推理来源已更改。")
             if(source=="device") requireNotNull(offline).phrase(requireNotNull(trace.deviceId),t,card,date())
-            else gateway.tracked(trace).phrase(config,t,card,date())
+            else gateway.tracked(trace).phrase(config,t,card,date(),categories)
         } catch (e:Clarify) {
             trace.failure=e.reason
             (if(intent is Lookup) "" else "已处理，请勿重复提交。")+e.reason

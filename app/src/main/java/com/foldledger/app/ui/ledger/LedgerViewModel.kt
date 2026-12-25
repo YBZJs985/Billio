@@ -115,9 +115,20 @@ class LedgerViewModel(
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val currentYearMonth: YearMonth
-        get() = YearMonth.now(clock)
+    private val monthStartDayFlow = preferencesStore.budget
+        .map { com.foldledger.app.core.model.BillingMonthCycle.clampFirstDay(it.firstDay) }
+        .distinctUntilChanged()
+    val monthStartDay: StateFlow<Int> = monthStartDayFlow.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        1
+    )
 
+    private val currentYearMonth: YearMonth
+        get() = com.foldledger.app.core.model.BillingMonthCycle.monthOf(LocalDate.now(clock), monthStartDay.value)
+
+    private val hadSavedMonth = savedStateHandle.get<Int>(KEY_SELECTED_YEAR) != null &&
+        savedStateHandle.get<Int>(KEY_SELECTED_MONTH) != null
     private val selectedMonth = MutableStateFlow(restoreInitialMonth())
     private val selectedTab = MutableStateFlow((savedStateHandle.get<Int>(KEY_SELECTED_TAB) ?: 0).coerceIn(0, INSIGHTS_TAB))
     val activeTabIndex = selectedTab.asStateFlow()
@@ -169,15 +180,18 @@ class LedgerViewModel(
         )
     }.flowOn(Dispatchers.Default).shareWhileObserved()
 
-    private val monthDataFlow = selectedMonth.flatMapLatest { monthKey ->
+    private val monthDataFlow = combine(selectedMonth, monthStartDayFlow) { monthKey, firstDay ->
+        monthKey to firstDay
+    }.flatMapLatest { (monthKey, firstDay) ->
         val yearMonth = monthKey.toJavaYearMonth()
-        val ranges = StatisticsAggregator.resolveComparisonRanges(yearMonth, LocalDate.now(clock), clock.zone)
-        val firstDay = yearMonth.atDay(1)
+        val ranges = StatisticsAggregator.resolveComparisonRanges(yearMonth, LocalDate.now(clock), clock.zone, firstDay)
+        val (periodStart, periodEndExclusive) = com.foldledger.app.core.model.BillingMonthCycle.bounds(yearMonth, firstDay)
+        val totalDays = java.time.temporal.ChronoUnit.DAYS.between(periodStart, periodEndExclusive).toInt()
         ledgerRepository.observeLedgerMonth(
-            (0..yearMonth.lengthOfMonth()).map { startOfDay(firstDay.plusDays(it.toLong())) },
+            (0..totalDays).map { startOfDay(periodStart.plusDays(it.toLong())) },
             ranges.previousStartEpochMs, ranges.previousEndEpochMs
         ).map { data -> MonthDataSlice(monthKey, data.transactions, data.previousTotals, data.totals,
-            data.refundIds, data.refundMoney, data.netByBill, data.netExpense, data.linkedRefundIds, data.personalByBill) }
+            data.refundIds, data.refundMoney, data.netByBill, data.netExpense, data.linkedRefundIds, data.personalByBill, firstDay) }
     }
 
     private val ledgerAssetSliceFlow: Flow<LedgerAssetSlice> = combine(
@@ -211,7 +225,7 @@ class LedgerViewModel(
         val snapshots = TransactionType.entries.associateWith { type ->
             StatisticsAggregator.buildMonthlyFromTotals(
                 month.key.toJavaYearMonth(), month.totals, month.previousTotals,
-                type, categories.byId, today, clock.zone
+                type, categories.byId, today, clock.zone, month.firstDay
             )
         }
         val filteredExpense = if (meta.activeLedgerId != 0L) {
@@ -243,7 +257,7 @@ class LedgerViewModel(
             ),
             LedgerDataMapper.buildExpenseBreakdown(filteredTxs.map { row -> month.netByBill[row.id]?.let { row.copy(amountMinor = it) } ?: row }.filter { it.amountMinor > 0 }, categories.byId),
             CalendarAggregator.buildMonthCalendar(month.key.toJavaYearMonth(), filteredTxs, categories.byId, null, clock.zone,
-                month.refundIds, month.netByBill, month.linkedRefundIds),
+                month.refundIds, month.netByBill, month.linkedRefundIds, month.firstDay),
             snapshots,
             meta = meta,
             filteredExpenseMinor = filteredExpense,
@@ -254,27 +268,31 @@ class LedgerViewModel(
     }.flowOn(Dispatchers.Default).shareWhileObserved()
 
     // Keep only the current year's aggregate warm. A new year cancels its Room observer.
-    fun pickerExpenses(year: Int): kotlinx.coroutines.flow.Flow<List<Long>> {
+    fun pickerExpenses(year: Int): kotlinx.coroutines.flow.Flow<List<Long>> = monthStartDayFlow.flatMapLatest { firstDay ->
         val first = YearMonth.of(year, 1)
-        val boundaries = (0..12).map { startOfDay(first.plusMonths(it.toLong()).atDay(1)) }
-        return ledgerRepository.observeMonthSpend(boundaries).map { totals ->
+        val boundaries = (0..12).map {
+            startOfDay(com.foldledger.app.core.model.BillingMonthCycle.anchor(first.plusMonths(it.toLong()), firstDay))
+        }
+        ledgerRepository.observeMonthSpend(boundaries).map { totals ->
             StatisticsAggregator.monthlyPoints(year, totals.filter { it.type == TransactionType.EXPENSE })
                 .map { it.expenseMinor }
-        }.flowOn(Dispatchers.Default)
-    }
+        }
+    }.flowOn(Dispatchers.Default)
 
-    internal fun pickerMonthSummaries(year: Int): kotlinx.coroutines.flow.Flow<List<com.foldledger.app.ui.components.MonthSummary>> {
+    internal fun pickerMonthSummaries(year: Int): kotlinx.coroutines.flow.Flow<List<com.foldledger.app.ui.components.MonthSummary>> = monthStartDayFlow.flatMapLatest { firstDay ->
         val first = YearMonth.of(year, 1)
-        val boundaries = (0..12).map { startOfDay(first.plusMonths(it.toLong()).atDay(1)) }
-        return ledgerRepository.observeMonthSpend(boundaries).map { totals ->
+        val boundaries = (0..12).map {
+            startOfDay(com.foldledger.app.core.model.BillingMonthCycle.anchor(first.plusMonths(it.toLong()), firstDay))
+        }
+        ledgerRepository.observeMonthSpend(boundaries).map { totals ->
             StatisticsAggregator.monthlyPoints(year, totals).map { pt ->
                 com.foldledger.app.ui.components.MonthSummary(
                     expenseMinor = pt.expenseMinor,
                     incomeMinor = pt.incomeMinor
                 )
             }
-        }.flowOn(Dispatchers.Default)
-    }
+        }
+    }.flowOn(Dispatchers.Default)
 
     private val yearSnapshotFlow = statsSelectedYear.flatMapLatest { year ->
         if (!legacyYearStatistics) {
@@ -365,15 +383,16 @@ class LedgerViewModel(
     private val searchTransactionsFlow = combine(
         isSearchOpen,
         historyFilterState,
-        selectedMonth
-    ) { open, filter, month ->
-        SearchScope(open, filter, month)
+        selectedMonth,
+        monthStartDayFlow
+    ) { open, filter, month, firstDay ->
+        SearchScope(open, filter, month, firstDay)
     }.distinctUntilChanged().flatMapLatest { scope ->
-        val (open, filter, month) = scope
+        val (open, filter, month, firstDay) = scope
         if (!open) {
             flowOf(scope to emptyList<TransactionEntity>())
         } else {
-            val (startMs, endMs) = resolveFilterDateRange(filter, month)
+            val (startMs, endMs) = resolveFilterDateRange(filter, month, firstDay)
             ledgerRepository.observeFilteredTransactions(
                 startEpochMs = startMs,
                 endEpochMs = endMs,
@@ -535,7 +554,7 @@ class LedgerViewModel(
         val alignedDraft = alignDraftToCategories(data.draft, filteredExpense, filteredIncome)
         val stats = resolveStats(statsSelection, month)
         val calendar = CalendarAggregator.selectDate(month.calendar, calBatch.selectedCalendarDate, month.groups)
-        val searchScope = SearchScope(inter.isSearchOpen, calBatch.historyFilter, month.data.key)
+        val searchScope = SearchScope(inter.isSearchOpen, calBatch.historyFilter, month.data.key, month.data.firstDay)
         val searchGroups = if (inter.search.scope == searchScope) inter.search.groups else emptyList()
         val visibleSearchIds = if (calBatch.isBatchSelectionMode) {
             searchGroups.flatMap { it.items }.mapTo(HashSet()) { it.id }
@@ -594,6 +613,25 @@ class LedgerViewModel(
     )
 
     init {
+        viewModelScope.launch {
+            var initialized = false
+            monthStartDayFlow.collect { firstDay ->
+                val today = LocalDate.now(clock)
+                val todayMonth = YearMonthKey.from(com.foldledger.app.core.model.BillingMonthCycle.monthOf(today, firstDay))
+                if (!initialized) {
+                    initialized = true
+                    if (!hadSavedMonth && selectedMonth.value != todayMonth) {
+                        selectedMonth.value = todayMonth
+                    }
+                } else {
+                    val anchorDate = if (isCalendarOpen.value) selectedCalendarDate.value ?: today else today
+                    val target = YearMonthKey.from(com.foldledger.app.core.model.BillingMonthCycle.monthOf(anchorDate, firstDay))
+                    if (selectedMonth.value != target) {
+                        selectMonth(target)
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             runCatching {
                 ledgerRepository.ensureDefaultCategoriesSeeded()
@@ -911,7 +949,8 @@ class LedgerViewModel(
         viewModelScope.launch {
             try {
                 repo.recordTransfer(requireNotNull(from), requireNotNull(to), amount, requireNotNull(fee), at, draft.noteText)
-                selectMonth(YearMonthKey.from(YearMonth.from(Instant.ofEpochMilli(at).atZone(clock.zone))))
+                val transferDate = Instant.ofEpochMilli(at).atZone(clock.zone).toLocalDate()
+                selectMonth(YearMonthKey.from(com.foldledger.app.core.model.BillingMonthCycle.monthOf(transferDate, monthStartDay.value)))
                 if (uiState.value.activeLedgerId != 0L) selectActiveLedger(0L)
                 closeEntry()
                 savedEntries.tryEmit(false)
@@ -1032,7 +1071,10 @@ class LedgerViewModel(
                         recordedEntries.send(recordedId)
                     }
                     val targetMonth = YearMonthKey.from(
-                        YearMonth.from(Instant.ofEpochMilli(occurredAt).atZone(clock.zone))
+                        com.foldledger.app.core.model.BillingMonthCycle.monthOf(
+                            Instant.ofEpochMilli(occurredAt).atZone(clock.zone).toLocalDate(),
+                            monthStartDay.value
+                        )
                     )
                     selectMonth(targetMonth)
                     isImeNoteOpen.value = false
@@ -1113,13 +1155,15 @@ class LedgerViewModel(
     fun closeCalendar() {
         isCalendarOpen.value = false
         savedStateHandle[KEY_CALENDAR_OPEN] = false
+        selectedCalendarDate.value = null
+        savedStateHandle[KEY_CALENDAR_DATE] = null
         exitBatchSelection()
     }
 
     fun selectCalendarDate(date: LocalDate) {
         selectedCalendarDate.value = date
         savedStateHandle[KEY_CALENDAR_DATE] = date.toString()
-        val ym = YearMonthKey(date.year, date.monthValue)
+        val ym = YearMonthKey.from(com.foldledger.app.core.model.BillingMonthCycle.monthOf(date, monthStartDay.value))
         if (ym != selectedMonth.value) {
             selectMonth(ym)
         }
@@ -1398,15 +1442,15 @@ class LedgerViewModel(
         )
     }
 
-    private fun resolveFilterDateRange(filter: TransactionFilter, monthKey: YearMonthKey): Pair<Long?, Long?> {
+    private fun resolveFilterDateRange(filter: TransactionFilter, monthKey: YearMonthKey, firstDay: Int = 1): Pair<Long?, Long?> {
         val zone = clock.zone
         val today = LocalDate.now(clock)
         return when (filter.datePreset) {
             DateRangePreset.ALL -> null to null
             DateRangePreset.CURRENT_MONTH -> {
-                val ym = monthKey.toJavaYearMonth()
-                val startMs = ym.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                val endMs = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                val (startDate, endDate) = com.foldledger.app.core.model.BillingMonthCycle.bounds(monthKey.toJavaYearMonth(), firstDay)
+                val startMs = startDate.atStartOfDay(zone).toInstant().toEpochMilli()
+                val endMs = endDate.atStartOfDay(zone).toInstant().toEpochMilli()
                 startMs to endMs
             }
             DateRangePreset.LAST_30_DAYS -> {
@@ -1514,7 +1558,7 @@ class LedgerViewModel(
         val isImeNoteOpen: Boolean
     )
 
-    private data class SearchScope(val open: Boolean, val filter: TransactionFilter, val month: YearMonthKey)
+    private data class SearchScope(val open: Boolean, val filter: TransactionFilter, val month: YearMonthKey, val firstDay: Int = 1)
 
     private data class SearchPresentation(val scope: SearchScope, val groups: List<PreviewDayGroup>)
 
@@ -1537,7 +1581,8 @@ class LedgerViewModel(
         val netByBill: Map<Long, Long> = emptyMap(),
         val netExpense: Long? = null,
         val linkedRefundIds: Set<Long> = emptySet(),
-        val personalByBill: Map<Long, Long> = emptyMap()
+        val personalByBill: Map<Long, Long> = emptyMap(),
+        val firstDay: Int = 1
     )
 
     private data class DetailRequest(val scope: StatsDetailScope, val cursors: List<StatsDetailCursor?>)

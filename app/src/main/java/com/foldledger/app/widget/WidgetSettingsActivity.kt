@@ -58,11 +58,11 @@ class WidgetSettingsActivity : ComponentActivity() {
                     settings?.observe(container.database, java.time.LocalDate.now(zone), zone)?.collect { value = it }
                 }
             }
-            val stats by produceState<Totals?>(null, style.period) {
+            val stats by produceState<Totals?>(null, style.period, settings?.firstDay) {
                 value = null
                 value = readTotals(container, style.period)
             }
-            val other by produceState<Totals?>(null, style.period, style.period2) {
+            val other by produceState<Totals?>(null, style.period, style.period2, settings?.firstDay) {
                 value = null
                 if (style.period2 != style.period) value = readTotals(container, style.period2)
             }

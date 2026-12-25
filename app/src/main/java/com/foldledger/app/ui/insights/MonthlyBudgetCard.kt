@@ -1,6 +1,7 @@
 package com.foldledger.app.ui.insights
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import com.foldledger.app.core.data.BudgetPeriod
@@ -49,6 +50,68 @@ internal fun BudgetDialog(today: LocalDate, close: () -> Unit) {
     val app = iconContainer() ?: return
     val settings by app.preferencesRepository.budget.collectAsStateWithLifecycle(null)
     settings?.let { BudgetEditor(it, today, app.preferencesRepository::saveBudget, close) }
+}
+
+@Composable
+internal fun MonthStartDayDialog(today: LocalDate = LocalDate.now(), close: () -> Unit) {
+    val app = iconContainer() ?: return
+    val settings by app.preferencesRepository.budget.collectAsStateWithLifecycle(null)
+    settings?.let {
+        MonthStartDayEditor(it.firstDay, today, app.preferencesRepository::saveMonthStartDay, close)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MonthStartDayEditor(
+    initialDay: Int,
+    today: LocalDate,
+    save: suspend (Int) -> Unit,
+    close: () -> Unit
+) {
+    var day by rememberSaveable { mutableStateOf(initialDay.coerceIn(1, 31).toString()) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    val first = day.toIntOrNull()?.takeIf { it in 1..31 }
+    val scope = rememberCoroutineScope()
+    fun commit(value: Int) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try { save(value); close() }
+            catch (_: IOException) { error = true }
+            finally { busy = false }
+        }
+    }
+    FoldLedgerModalContainer({ if (!busy) close() }, size = OverlaySize.SELECTION) {
+        FoldLedgerModalHeader("每月起始日", onClose = { if (!busy) close() })
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            FoldLedgerInputField(
+                day,
+                { day = it.filter(Char::isDigit).take(2) },
+                label = "每月起始日（1 – 31）",
+                placeholder = "1 – 31",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = first == null,
+                supportingText = if (first == null) "请输入 1 至 31"
+                else "本期 " + MonthlyBudget(0, first).period(today).label + if (first > 28) "，短月取月末" else ""
+            )
+            MonthStartDayPresetChips(first = first, onSelect = { day = it.toString() })
+            if (error) Text("保存失败，请重试", color = Ink.WarmDangerInk)
+        }
+        FoldLedgerPanelActions {
+            FoldLedgerSecondaryButton("取消", { if (!busy) close() }, enabled = !busy)
+            FoldLedgerPrimaryButton(
+                "保存",
+                { if (first != null) commit(first) },
+                Modifier.weight(1f),
+                enabled = first != null && !busy
+            )
+        }
+    }
 }
 
 @Composable
@@ -161,13 +224,52 @@ private fun BudgetEditor(initial: MonthlyBudget, today: LocalDate, save: suspend
                 placeholder = "1 – 31", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 isError = first == null, supportingText = if (first == null) "请输入 1 至 31"
                 else "本期 " + MonthlyBudget(0, first).period(today).label + if (first > 28) "，短月取月末" else "")
+            MonthStartDayPresetChips(first = first, onSelect = { day = it.toString() })
             if (error) Text("保存失败，请重试", color = Ink.WarmDangerInk)
         }
         FoldLedgerPanelActions {
-            if (initial.amount > 0) FoldLedgerSecondaryButton("停用预算", { commit(initial.copy(amount = 0)) }, enabled = !busy)
+            if (initial.amount > 0) FoldLedgerSecondaryButton("停用预算", { commit(MonthlyBudget(0, first ?: initial.firstDay)) }, enabled = !busy)
             FoldLedgerPrimaryButton("保存", {
                 if (amount != null && first != null) commit(MonthlyBudget(amount, first))
             }, Modifier.weight(1f), enabled = amount != null && first != null && !busy)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MonthStartDayPresetChips(first: Int?, onSelect: (Int) -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        listOf(1, 5, 10, 15, 20, 25).forEach { preset ->
+            val selected = first == preset
+            val src = remember(preset) { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .foldTactilePress(src)
+                    .foldChoiceSurface(selected = selected, shape = W.PillShape)
+                    .clip(W.PillShape)
+                    .foldInteractionLayer(src, outline = W.PillShape)
+                    .clickable(
+                        interactionSource = src,
+                        indication = null,
+                        role = androidx.compose.ui.semantics.Role.RadioButton,
+                        onClick = { onSelect(preset) }
+                    )
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "${preset}日",
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = Ink.InkPrimary
+                )
+            }
         }
     }
 }

@@ -35,16 +35,73 @@ class UpdateSourceTest {
     private fun publicApk(): UpdateRelease {
         val json = github("v0.1.98", "Billio-v0.1.98-b106.apk")
         json.getJSONArray("assets").getJSONObject(2).put("digest", "sha256:" + "a".repeat(64))
-        return parseGithub(json, 105, "0.1.98")!!
+        return parseGithub(json, 105, "0.1.98", r2Base = "", backupDefault = "")!!
     }
 
     @Test fun onlyAuthenticatedPublicAssetsCanBeMirrored() {
         val release = publicApk()
         assertEquals("gh-proxy.com", release.mirrorUrl()?.host)
+        assertEquals("GH-Proxy", release.mirrorSourceLabel())
         assertNull(release.copy(channel = UpdateChannel.BETA_PGYER).mirrorUrl())
         assertNull(release.copy(sha256 = null).mirrorUrl())
         assertNull(release.copy(downloadUrl = java.net.URL("${release.downloadUrl}?token=private")).mirrorUrl())
         assertEquals(106L, release.versionCode)
+    }
+
+    @Test fun r2AndLanzouLinksWorkWithDigestAndNotesFiltering() {
+        val body = """
+            - 优化对话记账分类与账户识别
+            - 修复含卡字消费被误拦截
+            国内加速：https://pub-1234abcd.r2.dev/Billio-v0.1.101-b115.apk
+            蓝奏云备用下载：https://wwx.lanzout.com/b0abc123 密码：bill
+        """.trimIndent()
+        val json = github("v0.1.101", "Billio-v0.1.101-b115.apk").put("body", body)
+        json.getJSONArray("assets").getJSONObject(2).put("digest", "sha256:" + "b".repeat(64))
+
+        val withDigest = parseGithub(json, 114, "0.1.100", r2Base = "", backupDefault = "")!!
+        assertEquals("https://pub-1234abcd.r2.dev/Billio-v0.1.101-b115.apk", withDigest.mirrorUrl()?.toExternalForm())
+        assertEquals("Cloudflare", withDigest.mirrorSourceLabel())
+        assertEquals("https://wwx.lanzout.com/b0abc123", withDigest.backupUrl)
+        assertEquals("bill", withDigest.backupCode)
+
+        // Release notes filter strips download URLs and password lines without dropping real feature lines
+        val filtered = historyNotes("0.1.100", "0.1.101", body + "\n- 密码锁支持自定义时长\n访问密码：bill")
+        assertFalse(filtered, filtered.contains("r2.dev") || filtered.contains("lanzou") || filtered.contains("访问密码"))
+        assertTrue(filtered, filtered.contains("优化对话记账分类与账户识别") && filtered.contains("密码锁支持自定义时长"))
+
+        // Configured base URL & fixed backup folder fallback when body does not contain links
+        val plain = github("v0.1.101", "Billio-v0.1.101-b115.apk").put("body", "优化对话记账")
+        plain.getJSONArray("assets").getJSONObject(2).put("digest", "sha256:" + "c".repeat(64))
+        val fromConfig = parseGithub(plain, 114, "0.1.100",
+            r2Base = "https://pub-demo.r2.dev/", backupDefault = "https://wwx.lanzoui.com/b0fixed|1234")!!
+        assertEquals("https://pub-demo.r2.dev/Billio-v0.1.101-b115.apk", fromConfig.mirrorUrl()?.toExternalForm())
+        assertEquals("https://wwx.lanzoui.com/b0fixed", fromConfig.backupUrl)
+        assertEquals("1234", fromConfig.backupCode)
+
+        // Without GitHub SHA-256 digest, R2 mirror must remain disabled for integrity
+        val noDigest = github("v0.1.101", "Billio-v0.1.101-b115.apk").put("body", body)
+        val parsedNoDigest = parseGithub(noDigest, 114, "0.1.100", r2Base = "https://pub-demo.r2.dev")!!
+        assertNull(parsedNoDigest.r2Url)
+        assertNull(parsedNoDigest.mirrorUrl())
+        assertEquals("https://wwx.lanzout.com/b0abc123", parsedNoDigest.backupUrl)
+
+        // Cloudflare Pages / custom CF acceleration & Lanzou rotating domain support
+        val cfBody = """
+            - 新增银行缩写扣款支持
+            - 下载速度优化
+            Cloudflare加速：https://billio-release-cdn.pages.dev/Billio-v0.1.101-b115.apk
+            蓝奏云备用下载：https://wwx.lanzv.com/b0xyz789 提取码：**abcd**
+        """.trimIndent()
+        val cfJson = github("v0.1.101", "Billio-v0.1.101-b115.apk").put("body", cfBody)
+        cfJson.getJSONArray("assets").getJSONObject(2).put("digest", "sha256:" + "d".repeat(64))
+        val parsedCf = parseGithub(cfJson, 114, "0.1.100", r2Base = "", backupDefault = "")!!
+        assertEquals("https://billio-release-cdn.pages.dev/Billio-v0.1.101-b115.apk", parsedCf.mirrorUrl()?.toExternalForm())
+        assertEquals("Cloudflare", parsedCf.mirrorSourceLabel())
+        assertEquals("https://wwx.lanzv.com/b0xyz789", parsedCf.backupUrl)
+        assertEquals("abcd", parsedCf.backupCode)
+        val filteredCf = historyNotes("0.1.100", "0.1.101", cfBody)
+        assertFalse(filteredCf, filteredCf.contains("pages.dev") || filteredCf.contains("lanzv"))
+        assertTrue(filteredCf, filteredCf.contains("新增银行缩写扣款支持") && filteredCf.contains("下载速度优化"))
     }
 
     @Test fun fastMirrorFallsBackOnDigestMismatch() = runBlocking {

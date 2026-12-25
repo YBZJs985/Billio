@@ -70,6 +70,7 @@ internal object OrthogonalTagger {
             }
             accept(namedPlan.matchAt(text,i)?.value,SUBSCRIPTION)
             accept(genericItems.matchAt(text,i)?.value,ITEM)
+            if (!asking) accept(paymentAccountTokenRegex.matchAt(text,i)?.value,NOISE)
             accept(amount.matchAt(text,i)?.value,AMOUNT)
             if (size==0) { i++; continue }
             if (gap<i) spans+=Span(gap,i,text.substring(gap,i))

@@ -171,7 +171,7 @@ internal class AppUpdateViewModel @JvmOverloads constructor(private val app: App
     fun download(release: UpdateRelease, route: DownloadRoute = DownloadRoute.AUTO) {
         val offer = mutableState.value as? UpdateState.Offer ?: return
         if (offer.release != release) return
-        mutableState.value = UpdateState.Downloading(release)
+        mutableState.value = UpdateState.Downloading(release, route = route)
         downloadJob = viewModelScope.launch {
             try {
                 // Signed download links expire. Refresh before each attempt, including retries.

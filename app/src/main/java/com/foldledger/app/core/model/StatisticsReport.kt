@@ -6,16 +6,24 @@ import java.time.temporal.ChronoUnit
 
 internal enum class ReportPeriod { MONTH, YEAR, CUSTOM }
 
-internal data class ReportRange(val mode: ReportPeriod, val start: LocalDate, val end: LocalDate) {
+internal data class ReportRange(
+    val mode: ReportPeriod,
+    val start: LocalDate,
+    val end: LocalDate,
+    val firstDay: Int = 1
+) {
     init {
         require(start < end)
         require(ChronoUnit.DAYS.between(start, end) <= 3660)
+        require(firstDay in 1..31)
     }
 
     val days: Long get() = ChronoUnit.DAYS.between(start, end)
 
+    val billingMonth: YearMonth get() = BillingMonthCycle.monthOf(start, firstDay)
+
     fun shift(delta: Long): ReportRange = when (mode) {
-        ReportPeriod.MONTH -> month(YearMonth.from(start).plusMonths(delta))
+        ReportPeriod.MONTH -> month(billingMonth.plusMonths(delta), firstDay)
         ReportPeriod.YEAR -> year(start.plusYears(delta).year)
         ReportPeriod.CUSTOM -> copy(start = start.plusDays(days * delta), end = end.plusDays(days * delta))
     }
@@ -28,7 +36,7 @@ internal data class ReportRange(val mode: ReportPeriod, val start: LocalDate, va
                 if (current == this) lastYear else lastYear.copy(end = today.minusYears(1).plusDays(1))
             }
             ReportPeriod.MONTH -> {
-                val lastMonth = month(YearMonth.from(start).minusMonths(1))
+                val lastMonth = month(billingMonth.minusMonths(1), firstDay)
                 if (current == this) lastMonth else lastMonth.copy(end = minOf(lastMonth.start.plusDays(current.days), lastMonth.end))
             }
             ReportPeriod.CUSTOM -> copy(start = start.minusDays(current.days), end = start)
@@ -52,7 +60,11 @@ internal data class ReportRange(val mode: ReportPeriod, val start: LocalDate, va
     }
 
     companion object {
-        fun month(month: YearMonth) = ReportRange(ReportPeriod.MONTH, month.atDay(1), month.plusMonths(1).atDay(1))
+        fun month(month: YearMonth, firstDay: Int = 1): ReportRange {
+            val clamped = BillingMonthCycle.clampFirstDay(firstDay)
+            val (start, end) = BillingMonthCycle.bounds(month, clamped)
+            return ReportRange(ReportPeriod.MONTH, start, end, clamped)
+        }
         fun year(year: Int) = ReportRange(ReportPeriod.YEAR, LocalDate.of(year, 1, 1), LocalDate.of(year + 1, 1, 1))
     }
 }

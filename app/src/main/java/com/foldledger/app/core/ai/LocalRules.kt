@@ -13,7 +13,7 @@ internal object LocalRules {
     private val span = "大前天|前天|昨天|今天|" + hours.keys.joinToString("|")
     private val separators = Regex("[，,；;\\n]+|(?<=[0-9元块角毛分钱])\\s+(?=[^\\d\\s元块角毛分])|(?<=[0-9元块角毛分钱])(?=$span)")
     private val unsafe = Regex("如果|假如|要是|预计|到底|是给|大约|大致|左右|不到|将来|以后|不想|想要|需不需要|未买|没吃|没喝|没去|不买|不花|不算|不对|不确定|应该|希望|明早|明晚|上个星期|上星期|今年|去年|月底|下次|每次|每天|还是|或者|也许|大概|可能|好像|算不算|打算|准备|计划|预算|预计|想买|没买|没花|别记|不要|不记|多记|忘了|未付|待付|花过|几笔|比较|加起来|上限|均价|还没|没还|没借|未还|未借|已取消|已撤销|取消了|别算|没给|别人给|售价|要花|可能|为啥|为什么|明天|后天|下个?月|下周|上周|上个?月|去年|上次|之前|每[天周月年]|[0-9]月|[0-9]号|外币|美元|美金|港币|日元|欧元|[+\\-*/=￥$]|[?？吗呢]|[0-9],[0-9]{3}(?![0-9])")
-    private val reserved = Regex("转[账给了入出]|收款|收了(?!(?:微信|支付宝|现金)?红包)|借|欠|还款|偿还|归还|垫|代付|应收|结款|结了|甲方|项目款|退|返|报销|AA|分摊|分期|信用卡|贷款|(?<!外)卖|出掉|续费|订阅|会员|年卡|月卡|还了|找零|余额", RegexOption.IGNORE_CASE)
+    private val reserved = Regex("转[账给了入出]|收款|收了(?!(?:微信|支付宝|现金)?红包)|借(?!记卡)|欠|还款|偿还|归还|垫付|垫资|垫钱|代垫|(?:帮|给|替)[\\p{IsHan}a-zA-Z]{1,12}垫|垫了|代付|应收|结款|结了|甲方|项目款|退|返|报销|AA|分摊|分期|贷款|出售|出掉|卖了|卖掉|卖出|卖给|转卖|续费|订阅|会员|年卡|月卡|还了|找零|(?<!支付宝|微信)余额", RegexOption.IGNORE_CASE)
     private val name = "([\\p{IsHan}a-zA-Z·]{1,24})"
     private val debts = listOf(
         Triple(Regex("(?:我)?借给了?$name"), LENT_OUT, false),
@@ -33,7 +33,7 @@ internal object LocalRules {
         if (input.isQuestion || input.requested || input.followUp || input.text.length > 280) return null
         if (input.compact in undoCommands) return Edit(undo = true)
         if (input.text.none(Char::isDigit) || unsafe.containsMatchIn(input.text) ||
-            Regex("""\d\s+\d""").containsMatchIn(input.text)) return null
+            Regex("""\d\s+[\d元块角毛分]""").containsMatchIn(input.text)) return null
         val text = input.text.replaceFirst(postingPrefix, "")
         val pieces = text.split(separators)
         if (pieces.size !in 1..12) return null
@@ -44,6 +44,7 @@ internal object LocalRules {
             if (!amount.value.first().isDigit()) return null
             if (relativeDay.containsMatchIn(s)) inherited = day(s, today)
             val entry = ordinary(s, inherited) ?: return null
+            if (entry.account != null) return null
             // Match the entire subject. A query mentioning a known shop and a number is not a bill.
             if (entry.type == EXPENSE && !LedgerVocabulary.known(entry.note) &&
                 categories.none { it.first.matches(entry.note) }) return null
@@ -149,23 +150,33 @@ internal object LocalRules {
         s.startsWith("大前天") -> 3L; s.startsWith("前天") -> 2L; s.startsWith("昨天") -> 1L; else -> 0L
     })
     private fun ordinary(s: String,day: LocalDate): Entry? {
-        val leading = Regex("^(今天|昨天|大前天|前天)?(早上|中午|晚上|下午)?(?:我)?(?:花了|付了|支付了|用了)${Amounts.suffix.pattern.dropLast(1)}(?:买了?|去吃了?|吃了?|喝了?|坐了?|点了?)?([a-zA-Z一-龥]{2,16})$").matchEntire(s)
+        val (trailingAccount, cleanedInput) = stripTrailingAccountHint(s)
+        val leading = Regex("^(今天|昨天|大前天|前天)?(早上|中午|晚上|下午)?(?:我)?((?:(?:用|通过|刷|走|从)?(?:$paymentAccountBody)(?:的)?)?)(?:花了|付了|支付了|用了|刷了)${Amounts.suffix.pattern.dropLast(1)}(?:买了?|去吃了?|吃了?|喝了?|坐了?|点了?)?([a-zA-Z一-龥]{2,16})$").matchEntire(cleanedInput)
         if (leading!=null) {
-            val (date,time,value,item)=leading.destructured
+            val (date,time,accountPrefix,value,item)=leading.destructured
             if (Amounts.parse(value)==null || inferExpense(item)==null || item.contains("花了")) return null
-            return ordinary(date+time+item+value,day)
+            val rebuiltPrefix = accountPrefix.takeIf { it.isNotEmpty() }?.let {
+                if (Regex("^(?:用|通过|刷|走|从)").containsMatchIn(it)) it else "用$it"
+            }.orEmpty()
+            return ordinary(date+time+rebuiltPrefix+item+value,day)?.let {
+                if (it.account == null && trailingAccount != null) it.copy(account = trailingAccount) else it
+            }
         }
-        val token = Amounts.suffix.find(s) ?: return null
+        val token = Amounts.suffix.find(cleanedInput) ?: return null
         val cents = Amounts.parse(token.value) ?: return null
-        var label = s.take(token.range.first).replaceFirst(relativeDay,"")
+        var label = cleanedInput.take(token.range.first).replaceFirst(relativeDay,"")
         val time = hours.keys.firstOrNull { label.startsWith(it) }
         if (time != null && label.length > time.length) label = label.drop(time.length)
         if (label.isBlank()) label = time ?: return null
-        label = label.replaceFirst(Regex("^我在|^我去|^我(?=吃|买|喝|坐|点|付|打|花)"),"")
+        label = label.replaceFirst(Regex("^我在|^我去|^我(?=吃|买|喝|坐|点|付|打|花|用|刷|通过|从|走|$paymentAccountBody)"),"")
+        val (leadingAccount, strippedLabel) = stripLeadingAccountHint(label)
+        val accountHint = leadingAccount ?: trailingAccount
+        label = strippedLabel
         if ("红包" in label) {
             val packet = Regex("^(?:我)?(收到(?:了)?|领了|抢了|收了|发了|发出了?|发送了)(微信|支付宝|现金)?红包$").matchEntire(label) ?: return null
             val kind = if (packet.groupValues[1].startsWith("发")) EXPENSE else INCOME
-            return Entry(packet.groupValues[2]+"红包",cents,"其他",day,hours[time],kind)
+            val packetChannel = packet.groupValues[2].ifEmpty { accountHint.orEmpty().takeIf { it in setOf("微信", "支付宝", "现金") }.orEmpty() }
+            return Entry(packetChannel+"红包",cents,"其他",day,hours[time],kind,account=accountHint ?: packet.groupValues[2].takeIf { it.isNotEmpty() })
         }
         if (Regex("报价|标价|单价|有没有|有没有|打算|预算|如果|可能|估计|省了|值了|贵了|最低|至少|最多|准备|好像|能不能|想问|是不是|需要|请问|再来|比较|差不多|上个月|几顿|几次|总价|还是|凑单|立减|预计|满减|支付失败").containsMatchIn(label)) return null
         if (label.length>30 || label.any(Char::isDigit) || Regex("[.,，;；。]|[零一二两三四五六七八九十百千]+[块元毛角]|[和或及又再]|昨天|前天|[比差省]|少花|多花|几杯|不到|没有|未|想|要|去过|刚才那笔|给了|花掉了多少|没|不|别|朋友|准备|送|各|总共|加上|请问|一共还|已经记|记过|省下|限额|价格|值不值|差价|上限|便宜|别人|应付|欠费|预付|折后|比价|一共两|两笔|多笔").containsMatchIn(label) || reserved.containsMatchIn(label)) return null
@@ -173,16 +184,16 @@ internal object LocalRules {
         if (income != null) {
             val n = income.groupValues[1]
             val cat = when(n) { "工资" -> "工资"; "奖金","补贴" -> "工资/"+n; "利息","分红" -> "理财/"+n; else -> "其他" }
-            return Entry(n,cents,cat,day,hours[time],INCOME)
+            return Entry(n,cents,cat,day,hours[time],INCOME,account=accountHint)
         }
         if (Regex("收|赚|入账|工资|奖金|利息|给我|得了|送我|涨|便宜|折扣|优惠|原价").containsMatchIn(label)) return null
-        val note = label.replaceFirst(Regex("^(?:我)?(?:买了?|支付了?|花了?|支出|消费了?|请客吃|吃了?|喝了?)"),"")
+        val note = label.replaceFirst(Regex("^(?:我)?(?:还)?(?:买了(?:个|张|把|件|双|杯|瓶|盒|份|支|条|只)?|买|支付了?|付款|付了|扣款|刷了?|花了?|支出|消费了?|请客吃|吃了?|喝了?)"),"")
             .replace(Regex("(?:一共|总计|合计|实际)?(?:花费了?|花掉了?|花了?|支付了?|付了?|消费了?|支出|一共|实付)$"),"").ifBlank { time ?: label }
         if (Regex("[一二两三四五六七八九十]$").containsMatchIn(label) && token.value.first().isDigit()) return null
-        if (Regex("借|还|结|转|存入|取出|提取|换汇|到账|代买|(?<!外)卖|赊|礼金|起步价|折扣|打折|优惠|买入|基金|股票|投资|理财|仅剩|只剩|剩下|贵了|便宜了|能买|该买|值得|划算").containsMatchIn(label)) return null
+        if (Regex("借(?!记卡)|还款|还了|还给|还我|还清|归还|偿还|结款|结了|结清|转账|转给|转入|转出|转了|转款|存入|取出|提取|换汇|到账|代买|卖了|卖掉|卖出|卖给|转卖|赊|礼金|起步价|折扣|打折|优惠|买入|基金|股票|投资|理财|仅剩|只剩|剩下|贵了|便宜了|能买|该买|值得|划算").containsMatchIn(label)) return null
         val category = inferExpense(label) ?: (if (label.length<=12 && Regex("[a-zA-Z\\p{IsHan}]+").matches(label)) inferExpense(time.orEmpty()) else null)
-            ?: if (Regex("^(?:我)?(?:买了?|支出|花了|支付了).+").matches(label)) "其他" else return null
-        return Entry(note,cents,category,day,hours[time],car=carWords.containsMatchIn(note))
+            ?: if (Regex("^(?:我)?(?:还)?(?:买了?|支出|花了|支付了).+").matches(label)) "其他" else return null
+        return Entry(note,cents,category,day,hours[time],car=carWords.containsMatchIn(note),account=accountHint)
     }
 
 }
