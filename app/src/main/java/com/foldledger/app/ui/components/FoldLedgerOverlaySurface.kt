@@ -431,6 +431,7 @@ fun FoldLedgerModalContainer(
         return
     }
     val playback = LocalMotionPlayback.current
+    val nested = LocalDialogDepth.current > 0
 
     val surface: @Composable () -> Unit = {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -453,6 +454,8 @@ fun FoldLedgerModalContainer(
                         // External payment windows have no access to the app's backdrop.
                         .then(if (embedded && LocalPaymentWindow.current)
                             Modifier.background(FoldLedgerColors.ScrimOverlay)
+                            else if (nested)
+                                Modifier.background(FoldLedgerColors.ScrimOverlay.copy(alpha = if (FoldLedgerColors.isDark) .32f else .18f))
                             else Modifier.background(FoldLedgerColors.ScrimOverlay.copy(alpha = if (FoldLedgerColors.isDark) .14f else .05f)))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -497,7 +500,7 @@ fun FoldLedgerModalContainer(
                                     elevationDp = 6.dp,
                                     blurDp = shadowBlur
                                 )
-                                .modalGlass(shape)
+                                .modalGlass(shape, nested = nested)
                                 .pointerInput(open) {
                                     awaitPointerEventScope {
                                         while (true) {
@@ -574,7 +577,11 @@ internal fun FoldLedgerEdgeDialog(
             onDispose {}
         }
         val children = remember { DialogFocus() }
-        androidx.compose.runtime.CompositionLocalProvider(LocalDialogFocus provides children) {
+        val nextDepth = LocalDialogDepth.current + 1
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalDialogFocus provides children,
+            LocalDialogDepth provides nextDepth
+        ) {
             Box(Modifier.fillMaxSize().focusBackdrop(children.active)) { surface() }
         }
     }

@@ -48,6 +48,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 open class PaymentAccessibilityService : AccessibilityService() {
     private val container get() = (application as FoldLedgerApplication).appContainer
@@ -62,6 +63,7 @@ open class PaymentAccessibilityService : AccessibilityService() {
     private var probeJob: Job? = null
     private var lastProbe: TransferDetailProbe.Target? = null
     private var enabled: Set<PaymentSource>? = null
+    private var lastMode: AutoAccountingMode? = null
     private var incompleteVisit: Pair<ReceiptVisit, Long>? = null
     private var settingsWatch: Job? = null
     private var retry: Job? = null
@@ -77,6 +79,13 @@ open class PaymentAccessibilityService : AccessibilityService() {
     private var lastScanLog: Pair<DiagnosticTrace, List<Pair<PaymentStep, String>>>? = null
     private var lastScanLogged = 0L
     private val sessionPrefix = UUID.randomUUID()
+    private data class RecoverySource(val window: PaymentWindow, val node: AccessibilityNodeInfo, val at: Long)
+    private var recoverySource: RecoverySource? = null
+    private val ocrFallback by lazy { PaymentOcrFallback(this) }
+    private var ocrAllowed = false
+    private var ocrJob: Job? = null
+    private var ocrVisit: ReceiptVisit? = null
+    private var ocrTried: ReceiptVisit? = null
     /** 最近一次由付款页面（而非通知）识别出的结果，用于让通知退居佐证。 */
     private data class ScreenReceipt(
         val at: Long,
@@ -97,6 +106,9 @@ open class PaymentAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         diagnostics.serviceConnected(this)
+        if (!diagnostics.state.value.listenerConnected) {
+            PaymentNoticeListener.requestRebindIfAuthorized(this)
+        }
         diagnosticIds(diagnostics.recording())
         if (!screenOffRegistered) {
             ContextCompat.registerReceiver(this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF),
@@ -108,9 +120,15 @@ open class PaymentAccessibilityService : AccessibilityService() {
             try {
                 combine(
                     container.preferencesRepository.enabledPaymentSources,
-                    container.preferencesRepository.autoAccountingMode
-                ) { options, selectedMode -> options to selectedMode }.collect { (options, selectedMode) ->
-                    if (selectedMode == AutoAccountingMode.SILENT && overlay.showing) overlay.abort("切换到完全无感")
+                    container.preferencesRepository.autoAccountingMode,
+                    container.preferencesRepository.ocrFallbackEnabled
+                ) { options, selectedMode, ocr -> Triple(options, selectedMode, ocr) }.collect { (options, selectedMode, ocr) ->
+                    ocrAllowed = ocr
+                    if (!ocr) cancelOcr()
+                    if (selectedMode == AutoAccountingMode.SILENT && lastMode != AutoAccountingMode.SILENT && overlay.showing) {
+                        overlay.abort("切换到完全无感")
+                    }
+                    lastMode = selectedMode
                     if (options != enabled) {
                         diagnostics.log(null, PaymentStep.SERVICE, "已载入支付应用开关：${options.joinToString { it.label }.ifEmpty { "无" }}")
                         if (enabled?.any { it !in options } == true) reset()
@@ -263,6 +281,9 @@ open class PaymentAccessibilityService : AccessibilityService() {
         val route = PaymentNodeAdapter.classify(source, windowState, className)
         val options = enabled
         val decision = if (options != null && source in options) gate.evaluate(window, route, now) else null
+        // 已适配页面在活动根缺失时会回看同包窗口根/事件来源。只在候选页路径暂存本次事件的
+        // source，读取结束即转移所有权并释放；普通页面和非候选路径仍严格使用活动根/前台窗口根。
+        if (decision?.visit?.standalone != null) rememberRecoverySource(event, window) else clearRecoverySource()
         if (decision?.visit?.outgoing != WechatOutgoing.TRANSFER || decision?.visit?.billFor != null) rescan.clear()
         if (decision != null && route in ENTRY_ROUTES) watchCheckout()
         val trace = DiagnosticTrace(DiagnosticOrigin.LIVE, decision?.attempt, pkg)
@@ -332,6 +353,7 @@ open class PaymentAccessibilityService : AccessibilityService() {
         } else if (lastProbe != null) stopInspection()
         val visit = decision?.visit ?: return
         if (!gate.isCurrent(visit, now)) return
+        if (!gate.isClaimed(visit)) scheduleOcrFallback(visit)
         if (gate.isClaimed(visit)) {
             // A provider can reuse a live result Activity. Only a labelled reference may
             // override a claim. Ordinary redraws cannot create a fresh session.
@@ -471,12 +493,13 @@ open class PaymentAccessibilityService : AccessibilityService() {
      */
     private fun screenCoversNotice(signal: ParsedPaymentSignal, since: Long): Boolean {
         val screen = lastScreenReceipt ?: return false
+        if (screen.amountMinor <= 0L) return false
         val now = SystemClock.elapsedRealtime()
         if (screen.at !in since..now || now - screen.at > SCREEN_NOTICE_WINDOW_MS) return false
         val noticeSource = PaymentSource.fromPackage(signal.sourcePackage) ?: return false
         val channel = signal.viaPackage?.let(PaymentSource::fromPackage) ?: noticeSource
         if (screen.source != channel) return false
-        if (signal.amountMinor > 0L && screen.amountMinor > 0L && signal.amountMinor != screen.amountMinor) return false
+        if (signal.amountMinor > 0L && signal.amountMinor != screen.amountMinor) return false
         val noticeKind = PaymentKind.fromRule(signal.ruleId)
         if (noticeKind != PaymentKind.MERCHANT && screen.kind != noticeKind) return false
         return true
@@ -510,7 +533,7 @@ open class PaymentAccessibilityService : AccessibilityService() {
                     if (!diagnostics.recording() || !probe.valid(target, SystemClock.elapsedRealtime(), diagnostics.state.value.session) ||
                         window.source !in enabled.orEmpty() || liveOverlay != null || !screenAvailable()) return@launch
                     val notes = mutableListOf<String>()
-                    val root = if (isForegroundReceipt(window)) receiptRoot(window) { notes.add(it) }
+                    val root = if (isForegroundReceipt(window)) receiptRoot(window, { notes.add(it) })
                         else null.also { notes.add("目标窗口尚未位于前台") }
                     if (root != null) try {
                         val result = PaymentNodeAdapter.read(root, window.source, WechatOutgoing.TRANSFER,
@@ -539,8 +562,8 @@ open class PaymentAccessibilityService : AccessibilityService() {
             if (scan(visit)) return@launch
             if (visit.native || visit.checkout) {
                 val intervals = if (visit.outgoing == WechatOutgoing.TRANSFER && visit.billFor == null)
-                    listOf(250L, 500L, 1_000L, 1_500L, 2_000L, 2_000L, 2_000L)
-                else listOf(250L, 500L, 1_000L, 2_000L)
+                    listOf(100L, 200L, 450L, 900L, 1_500L, 2_000L, 2_000L)
+                else listOf(100L, 180L, 350L, 700L, 1_200L)
                 for (interval in intervals) {
                     delay(interval)
                     if (!gate.isCurrent(visit, SystemClock.elapsedRealtime()) || gate.isClaimed(visit) || scan(visit)) break
@@ -579,7 +602,7 @@ open class PaymentAccessibilityService : AccessibilityService() {
                 note(PaymentStep.NODES, "原生候选窗口未位于应用前台，停止读取")
                 return false
             }
-            val root = receiptRoot(visit.window) { note(PaymentStep.NODES, it) } ?: return false
+            val root = receiptRoot(visit.window, { note(PaymentStep.NODES, it) }, visit.standalone != null) ?: return false
             val fields = try {
                 if (root.windowId != visit.window.id || root.packageName?.toString() != visit.window.source.packageName) {
                     note(PaymentStep.NODES, "活动根节点与付款结果窗口不一致")
@@ -706,22 +729,32 @@ open class PaymentAccessibilityService : AccessibilityService() {
             sessionKey = "$sessionPrefix:${visit.attempt}", verifiedFlow = gate.verified(visit)
         )
         if (visit != null) gate.claim(visit, signal.reference)
-        if (visit != null && !visit.noticeOnly) {
-            PaymentSource.fromPackage(signal.sourcePackage)?.let { source ->
-                lastScreenReceipt = ScreenReceipt(
+        // 仅当屏幕端已读到有效金额时同步写入防重占位，防止通知并发抢跑；无金额屏幕不压制后续带金额通知。
+        val pendingScreenReceipt = if (visit != null && !visit.noticeOnly && signal.amountMinor > 0L) {
+            PaymentSource.fromPackage(signal.sourcePackage)?.let { src ->
+                ScreenReceipt(
                     at = SystemClock.elapsedRealtime(),
-                    source = source,
+                    source = src,
                     amountMinor = signal.amountMinor,
                     kind = signal.paymentKind()
-                )
+                ).also { lastScreenReceipt = it }
+            }
+        } else null
+        fun rollbackPendingScreenReceipt() {
+            if (pendingScreenReceipt != null && lastScreenReceipt === pendingScreenReceipt) {
+                lastScreenReceipt = null
             }
         }
         container.paymentScope.launch {
             var persisted = false
             try {
-                val source = PaymentSource.fromPackage(signal.sourcePackage) ?: return@launch
+                val source = PaymentSource.fromPackage(signal.sourcePackage) ?: run {
+                    rollbackPendingScreenReceipt()
+                    return@launch
+                }
                 val prefs = container.preferencesRepository
                 if (source !in prefs.enabledPaymentSources.first()) {
+                    rollbackPendingScreenReceipt()
                     if (visit != null) gate.release(visit, signal.reference)
                     return@launch
                 }
@@ -730,7 +763,10 @@ open class PaymentAccessibilityService : AccessibilityService() {
                 diagnostics.capture.recognition(evidence, trace, decision)
                 diagnostics.logFeedbackRule(trace, evidence.ruleId)
                 diagnostics.log(trace, PaymentStep.DEDUP, decision.summary)
-                val record = decision.row ?: return@launch
+                val record = decision.row ?: run {
+                    if (decision.reason == PaymentRecognitionEngine.Reason.INVALID) rollbackPendingScreenReceipt()
+                    return@launch
+                }
                 val mode = prefs.autoAccountingMode.first()
                 val category = container.autoAccounting.categoryLabel(record)
                 // 结构化识别摘要：只含规则名、派生字段（商户/消费内容/渠道/金额/分类建议）与决策，不含页面原文。
@@ -757,29 +793,36 @@ open class PaymentAccessibilityService : AccessibilityService() {
                         record.merchant == null && record.possibleId == null && record.suggestedNote.isBlank()) {
                         awaitBankEnrichment(record.id)
                     }
-                    val receipt = container.autoAccounting.confirmSilently(record.id)
-                    if (receipt != null) {
-                        diagnostics.log(trace, PaymentStep.ACTION, "独立交易 · 无感记账已完成")
-                        val popupStyle = prefs.paymentPopupStyle.first()
-                        val canUseWindow = diagnostics.connectedService === this@PaymentAccessibilityService &&
-                            screenAvailable()
-                        var displayed = if (popupStyle == PaymentPopupStyle.CARD && canUseWindow) {
-                            overlay.showSummary(receipt, trace)
-                        } else {
-                            val status = postSavedNotification(this@PaymentAccessibilityService, receipt)
-                            if (status == null) true
-                            else {
-                                diagnostics.log(trace, PaymentStep.NOTIFICATION, "系统通知结果 · $status")
-                                canUseWindow && overlay.showSummary(receipt, trace)
+                    val latest = container.autoAccounting.pendingRow(record.id) ?: return@launch
+                    val missingMerchant = latest.merchant.isNullOrBlank() && latest.suggestedNote.isBlank()
+                    if (missingMerchant && latest.amountMinor > 0L) {
+                        // 实在抓不到商户名称时，不再静默盲写空商户账单，直接快速弹出确认窗（已自动填好金额）方便用户手动补商户。
+                        diagnostics.log(trace, PaymentStep.ACTION, "未识别到商户名称，快速弹出确认窗补填商户")
+                    } else {
+                        val receipt = container.autoAccounting.confirmSilently(record.id)
+                        if (receipt != null) {
+                            diagnostics.log(trace, PaymentStep.ACTION, "独立交易 · 无感记账已完成")
+                            val popupStyle = prefs.paymentPopupStyle.first()
+                            val canUseWindow = diagnostics.connectedService === this@PaymentAccessibilityService &&
+                                screenAvailable()
+                            var displayed = if (popupStyle == PaymentPopupStyle.CARD && canUseWindow) {
+                                overlay.showSummary(receipt, trace)
+                            } else {
+                                val status = postSavedNotification(this@PaymentAccessibilityService, receipt)
+                                if (status == null) true
+                                else {
+                                    diagnostics.log(trace, PaymentStep.NOTIFICATION, "系统通知结果 · $status")
+                                    canUseWindow && overlay.showSummary(receipt, trace)
+                                }
                             }
+                            if (!displayed && popupStyle == PaymentPopupStyle.CARD) {
+                                displayed = postSavedNotification(this@PaymentAccessibilityService, receipt) == null
+                            }
+                            if (!displayed) {
+                                diagnostics.log(trace, PaymentStep.NOTIFICATION, "无感结果未显示，可在账单中查看")
+                            }
+                            return@launch
                         }
-                        if (!displayed && popupStyle == PaymentPopupStyle.CARD) {
-                            displayed = postSavedNotification(this@PaymentAccessibilityService, receipt) == null
-                        }
-                        if (!displayed) {
-                            diagnostics.log(trace, PaymentStep.NOTIFICATION, "无感结果未显示，可在账单中查看")
-                        }
-                        return@launch
                     }
                 }
                 // Persist first. Only presentation waits for its predecessor, including the exit frame.
@@ -801,9 +844,13 @@ open class PaymentAccessibilityService : AccessibilityService() {
                     overlay.awaitRemoval()
                 }
             } catch (cancelled: CancellationException) {
+                if (!persisted) rollbackPendingScreenReceipt()
                 throw cancelled
             } catch (error: Exception) {
-                if (!persisted && visit != null) gate.release(visit, signal.reference)
+                if (!persisted) {
+                    rollbackPendingScreenReceipt()
+                    if (visit != null) gate.release(visit, signal.reference)
+                }
                 if (persisted) notifyPending(trace)
                 diagnostics.log(trace, PaymentStep.QUEUE, if (persisted) "已保留待确认记录" else "入队失败 · 允许重试")
                 diagnostics.error(trace, "待确认记录入队或弹窗调度", error)
@@ -813,7 +860,7 @@ open class PaymentAccessibilityService : AccessibilityService() {
 
     private suspend fun awaitReceiptWindow(visit: ReceiptVisit, trace: DiagnosticTrace): String? {
         // WindowManager may publish the new application window after the active root.
-        val delays = listOf(100L, 100L, 100L, 250L, 500L, 1_000L)
+        val delays = listOf(40L, 60L, 100L, 180L, 350L)
         for (attempt in 0..delays.size) {
             if (overlay.showing) return "已有确认窗"
             if (visit.window.source !in enabled.orEmpty()) return "支付识别已关闭"
@@ -989,10 +1036,148 @@ open class PaymentAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun receiptRoot(window: PaymentWindow, note: (String) -> Unit): AccessibilityNodeInfo? =
-        ReceiptRoots.select(window, rootInActiveWindow, note) {
-            withForeground(window) { it.root }
+    private fun receiptRoot(window: PaymentWindow, note: (String) -> Unit, recovery: Boolean = false): AccessibilityNodeInfo? =
+        ReceiptRoots.select(window, rootInActiveWindow, note, { withForeground(window) { it.root } },
+            if (recovery) { { recoveryRoot(window) } } else null)
+
+    private fun clearRecoverySource() {
+        recoverySource?.node?.releaseNode()
+        recoverySource = null
+    }
+
+    private fun rememberRecoverySource(event: AccessibilityEvent, window: PaymentWindow) {
+        clearRecoverySource()
+        val node = try {
+            event.source
+        } catch (_: RuntimeException) {
+            null
+        } ?: return
+        val usable = ReceiptRoots.matches(node, window) && !node.isPassword && !node.isEditable &&
+            (Build.VERSION.SDK_INT < 34 || !node.isAccessibilityDataSensitive) &&
+            (node.childCount > 0 || !node.text.isNullOrEmpty() || !node.contentDescription.isNullOrEmpty())
+        if (!usable) {
+            node.releaseNode()
+            return
         }
+        recoverySource = RecoverySource(window, node, SystemClock.elapsedRealtime())
+    }
+
+    private fun recoveryRoot(window: PaymentWindow): AccessibilityNodeInfo? {
+        val saved = recoverySource
+        if (saved != null) {
+            recoverySource = null
+            if (saved.window == window && SystemClock.elapsedRealtime() - saved.at <= 2_000L &&
+                ReceiptRoots.matches(saved.node, window)
+            ) {
+                return saved.node
+            }
+            saved.node.releaseNode()
+        }
+        // 第二阶段：同一 windowId 的可见窗口根（如覆盖层导致活动根不是目标窗口）。
+        val visible = windows
+        var found: AccessibilityNodeInfo? = null
+        try {
+            for (info in visible) {
+                if (info.id != window.id) continue
+                val root = info.root ?: continue
+                if (found == null && ReceiptRoots.matches(root, window) && root.childCount > 0) found = root
+                else root.releaseNode()
+            }
+        } finally {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) visible.forEach { it.recycle() }
+        }
+        return found
+    }
+
+    private fun cancelOcr() {
+        ocrJob?.cancel()
+        ocrJob = null
+        ocrVisit = null
+        ocrTried = null
+    }
+
+    private fun ocrEligible(visit: ReceiptVisit): Boolean =
+        ocrAllowed && Build.VERSION.SDK_INT >= 30 && screenAvailable() && liveOverlay == null &&
+            visit.window.source == PaymentSource.WECHAT &&
+            (visit.standalone == PaymentRoute.WECHAT_CONTAINER || visit.standalone == PaymentRoute.WECHAT_WALLET) &&
+            gate.isCurrent(visit, SystemClock.elapsedRealtime()) && !gate.isClaimed(visit) &&
+            try {
+                topPaymentPackage() == PaymentSource.WECHAT.packageName
+            } catch (_: RuntimeException) {
+                false
+            }
+
+    /**
+     * 仅将 OCR 作为“无障碍读不到文字”的补位手段，不在可正常读取的页面重复截屏。
+     * Billio 更保守：默认关闭；仅用户显式授权、仅微信已适配候选页、每个候选窗口只尝试一次。
+     */
+    private fun scheduleOcrFallback(visit: ReceiptVisit) {
+        if (!ocrEligible(visit) || ocrVisit === visit || ocrTried === visit) return
+        // 先确认活动根/备用根是否真读不到可用文字；敏感、密码或可编辑节点不会进入截屏补位。
+        val root = receiptRoot(visit.window, {}, recovery = true) ?: run {
+            diagnostics.log(DiagnosticTrace(DiagnosticOrigin.LIVE, visit.attempt, visit.window.source.packageName),
+                PaymentStep.NODES, "无障碍活动根不可用，已适配候选页准备尝试本机 OCR 补救")
+            launchOcr(visit)
+            return
+        }
+        val readable = try {
+            PaymentNodeAdapter.read(root, visit.window.source, allowWebView = visit.native).fields != null
+        } catch (_: RuntimeException) {
+            true
+        } finally {
+            root.releaseNode()
+        }
+        if (!readable) launchOcr(visit)
+    }
+
+    private fun launchOcr(visit: ReceiptVisit) {
+        ocrJob?.cancel()
+        ocrVisit = visit
+        ocrTried = visit
+        val trace = DiagnosticTrace(DiagnosticOrigin.LIVE, visit.attempt, visit.window.source.packageName)
+        diagnostics.log(trace, PaymentStep.NODES, "无障碍文字不足，尝试本机 OCR 补救（已获用户授权，截图不保存）")
+        ocrJob = scope.launch {
+            try {
+                delay(380L)
+                if (!ocrEligible(visit)) return@launch
+                val reading = withTimeoutOrNull(6_000L) { ocrFallback.capture() }
+                    ?: OcrReading(reason = "截屏或本机文字识别超时")
+                if (!ocrEligible(visit)) return@launch
+                if (reading.lines.isEmpty()) {
+                    diagnostics.log(trace, PaymentStep.NODES, "OCR 未读出可用文字 · ${reading.reason}")
+                    return@launch
+                }
+                // 只有按坐标排好的文字行进入内存解析；不落库、不出现在诊断文本中。
+                val fields = PaymentNodeAdapter.fromText(reading.lines)
+                val signal = try {
+                    ScreenPaymentParser.parse(visit.window.source, fields,
+                        { step, message -> diagnostics.log(trace, step, "OCR 补救 · $message") },
+                        visit, sessionPrefix.toString(), System.currentTimeMillis(), SystemClock.elapsedRealtime())
+                } catch (error: RuntimeException) {
+                    diagnostics.error(trace, "OCR 文本校对", error)
+                    null
+                }
+                if (signal == null) {
+                    diagnostics.log(trace, PaymentStep.RULE, "OCR 文本未通过强回执校验，不生成账单")
+                    return@launch
+                }
+                if (!ocrEligible(visit)) return@launch
+                val ocrSignal = signal.copy(ruleId = signal.ruleId + "-ocr")
+                gate.claim(visit, ocrSignal.reference)
+                submit(ocrSignal, visit, trace)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                diagnostics.error(trace, "OCR 补救", error)
+            } finally {
+                if (ocrVisit === visit) {
+                    ocrVisit = null
+                    ocrJob = null
+                }
+            }
+        }
+    }
 
     private fun isForegroundReceipt(window: PaymentWindow): Boolean = withForeground(window) { true } == true
 
@@ -1046,14 +1231,17 @@ open class PaymentAccessibilityService : AccessibilityService() {
         displayWatch?.cancel()
         enabled = null
         reset()
+        ocrFallback.close()
         overlay.abort(reason)
         diagnostics.serviceDisconnected(this, reason)
     }
 
     private fun reset() {
         stopInspection()
+        cancelOcr()
         rescan.clear()
         incompleteVisit = null
+        clearRecoverySource()
         gate.reset()
         inbox.reset()
         lastEventCheck = null
@@ -1075,16 +1263,17 @@ open class PaymentAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val SCAN_GAP_MS = 80L
-        private const val NOTICE_PAGE_GRACE_MS = 1_200L
-        private const val NOTICE_FOREGROUND_GRACE_MS = 900L
-        private const val NOTICE_IDLE_GRACE_MS = 120L
-        /** 完全无感：银行卡通知先到时，等待商户回执补全消费内容的最长时间。 */
-        private const val BANK_ENRICH_GRACE_MS = 4_500L
+        private const val SCAN_GAP_MS = 60L
+        private const val NOTICE_PAGE_GRACE_MS = 350L
+        private const val NOTICE_FOREGROUND_GRACE_MS = 250L
+        private const val NOTICE_IDLE_GRACE_MS = 60L
+        /** 完全无感：银行卡通知先到时，等待商户回执补全消费内容的最长时间；超时仍无商户则快速弹出确认窗。 */
+        private const val BANK_ENRICH_GRACE_MS = 1_200L
         private const val SCREEN_NOTICE_WINDOW_MS = 3_000L
         private const val WINDOW_PENDING = "已离开付款应用窗口或系统无法核实位置"
         private val ENTRY_ROUTES = setOf(PaymentRoute.SCAN, PaymentRoute.VERIFY, PaymentRoute.CHECKOUT, PaymentRoute.MERCHANT,
-            PaymentRoute.TRANSFER, PaymentRoute.RED_PACKET, PaymentRoute.PAY_CODE, PaymentRoute.APP_ENTRY)
+            PaymentRoute.TRANSFER, PaymentRoute.RED_PACKET, PaymentRoute.PAY_CODE, PaymentRoute.APP_ENTRY,
+            PaymentRoute.WECHAT_CONTAINER, PaymentRoute.WECHAT_WALLET, PaymentRoute.ALIPAY_MSP)
         internal const val OPEN_QUEUE = "com.foldledger.app.action.OPEN_AUTO_PAYMENTS"
         internal const val OPEN_EDIT_TRANSACTION = "com.foldledger.app.action.OPEN_EDIT_TRANSACTION"
         internal const val EDIT_TRANSACTION_ID = "com.foldledger.app.extra.EDIT_TRANSACTION_ID"

@@ -11,6 +11,12 @@ internal object ScreenPaymentParser {
         sessionPrefix: String, now: Long, elapsed: Long
     ): ParsedPaymentSignal? {
         val session = visit?.nativeKey(sessionPrefix.toString())
+        if (visit?.standalone != null) {
+            // 已适配独立候选页：没有真实付款入口时不再走入口后的宽松规则/人工金额模式。
+            return PaymentStandaloneRules.match(
+                source, fields, now, ZoneId.systemDefault(), session, visit, log
+            )
+        }
         val live = visit?.takeIf { !it.native && it.checkout }?.let { "$sessionPrefix:${it.attempt}" }
         val strict = PaymentReceiptRules.match(
             source, fields, now, ZoneId.systemDefault(),

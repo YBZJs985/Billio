@@ -4,6 +4,26 @@ import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 
 internal object PaymentNodeAdapter {
+    /** 微信容器页：类名本身只说明“可能承载付款结果”，不能单独作为付款证据。 */
+    private val WECHAT_CONTAINER_PAGES = setOf(
+        "com.tencent.mm.plugin.appbrand.ui.AppBrandUI00",
+        "com.tencent.mm.plugin.lite.ui.WxaLiteAppTransparentLiteUI",
+        "com.tencent.mm.plugin.lite.ui.WxaLiteAppLiteUI"
+    )
+
+    /** 微信钱包中转、订单结果页；必须由强回执字段或通知佐证。 */
+    private val WECHAT_WALLET_PAGES = setOf(
+        "com.tencent.mm.plugin.wallet_index.ui.WalletBrandUI",
+        "com.tencent.mm.plugin.wallet_core.ui.WalletOrderInfoNewUI",
+        "com.tencent.mm.plugin.wallet_index.ui.OrderHandlerUI"
+    )
+
+    /** 支付宝按收银台读取的两个 MSP 容器。 */
+    private val ALIPAY_MSP_PAGES = setOf(
+        "com.alipay.android.msp.ui.views.MspContainerActivity",
+        "com.alipay.android.msp.ui.views.MspUniRenderActivity"
+    )
+
     private val amountLabels = setOf("实付金额", "实付", "实际支付", "付款金额", "支付金额",
         "转账金额", "红包金额", "红包总额", "总金额")
     private val merchantLabels = setOf("商户名称", "商户", "商家名称", "商家")
@@ -27,7 +47,8 @@ internal object PaymentNodeAdapter {
     private fun ownsRoute(source: PaymentSource, name: String): Boolean = when (source) {
             PaymentSource.WECHAT -> name.startsWith("com.tencent.mm.plugin.wallet") || name.startsWith("com.tencent.mm.plugin.wxpay")
             PaymentSource.ALIPAY -> name.startsWith("com.alipay.mobile.cashier") ||
-                name.startsWith("com.alipay.android.app") || name.startsWith("com.eg.android.alipaygphone")
+                name.startsWith("com.alipay.android.app") || name.startsWith("com.eg.android.alipaygphone") ||
+                name.startsWith("com.alipay.android.msp.")
             PaymentSource.MERCHANT_APP, PaymentSource.BANK_CARD, PaymentSource.CREDIT_NOTICE -> false
     }
 
@@ -50,6 +71,9 @@ internal object PaymentNodeAdapter {
         source.packageName == "lab.billio.wallet" && className == "lab.billio.sim.Checkout" -> PaymentRoute.CHECKOUT
         source.packageName == "lab.billio.wallet" && className == "lab.billio.sim.PayResult" -> PaymentRoute.RESULT
         source == PaymentSource.WECHAT && className == "com.tencent.mm.ui.chatting.ChattingUI" -> PaymentRoute.CHAT
+        source == PaymentSource.WECHAT && className in WECHAT_CONTAINER_PAGES -> PaymentRoute.WECHAT_CONTAINER
+        source == PaymentSource.WECHAT && className in WECHAT_WALLET_PAGES -> PaymentRoute.WECHAT_WALLET
+        source == PaymentSource.ALIPAY && className in ALIPAY_MSP_PAGES -> PaymentRoute.ALIPAY_MSP
         source == PaymentSource.WECHAT && className.startsWith("com.tencent.mm.") &&
             className.endsWith(".RemittanceDetailUI") -> PaymentRoute.TRANSFER_DETAIL
         source == PaymentSource.WECHAT && className == "com.tencent.mm.plugin.webview.ui.tools.MMWebViewUI" ->
@@ -57,8 +81,7 @@ internal object PaymentNodeAdapter {
         source == PaymentSource.WECHAT && className.startsWith("com.tencent.mm.") &&
             className.endsWith(".RemittanceUI") -> PaymentRoute.TRANSFER
         source == PaymentSource.WECHAT && className.startsWith("com.tencent.mm.plugin.luckymoney.") &&
-            className.substringAfterLast('.') in setOf("LuckyMoneyPrepareUI", "LuckyMoneyPrepareUIV2",
-                "LuckyMoneyNewYearSendUI", "LuckyMoneySendUI") -> PaymentRoute.RED_PACKET
+            isWechatRedPacketSendActivity(className.substringAfterLast('.')) -> PaymentRoute.RED_PACKET
         source == PaymentSource.WECHAT && className.startsWith("com.tencent.mm.") &&
             className.endsWith(".WalletMerchantPayUI") -> PaymentRoute.MERCHANT
         source == PaymentSource.WECHAT && className.startsWith("com.tencent.mm.") &&
@@ -78,8 +101,18 @@ internal object PaymentNodeAdapter {
         className == "android.app.Dialog" -> PaymentRoute.NATIVE_RESULT
         className.startsWith(source.packageName + ".") ||
             (source == PaymentSource.ALIPAY && (className.startsWith("com.alipay.mobile.") ||
-                className.startsWith("com.alipay.android.app."))) -> PaymentRoute.OTHER
+                className.startsWith("com.alipay.android.app.") || className.startsWith("com.alipay.android.msp."))) -> PaymentRoute.OTHER
         else -> PaymentRoute.VIEW
+    }
+
+    private fun isWechatRedPacketSendActivity(leaf: String): Boolean {
+        if (leaf in setOf("LuckyMoneyPrepareUI", "LuckyMoneyPrepareUIV2", "LuckyMoneyNewYearSendUI", "LuckyMoneySendUI", "LuckyMoneyExclusiveSendUI")) {
+            return true
+        }
+        val lower = leaf.lowercase()
+        if (!lower.contains("luckymoney")) return false
+        if (listOf("detail", "receive", "history", "record", "nothook", "pick", "open").any { it in lower }) return false
+        return "prepare" in lower || "send" in lower
     }
 
     fun routeForDiagnostics(source: PaymentSource, windowState: Boolean, className: String): String {
@@ -89,7 +122,9 @@ internal object PaymentNodeAdapter {
             className.startsWith("com.tencent.mm.plugin.wxpay") -> "wxpay"
             className.startsWith("com.tencent.mm.plugin.appbrand") -> "appbrand"
             className.startsWith("com.tencent.mm.plugin.webview") -> "webview"
+            className.startsWith("com.tencent.mm.plugin.lite.") -> "lite"
             className.startsWith(source.packageName + ".") -> "应用自有页面"
+            className.startsWith("com.alipay.android.msp.") -> "alipay.msp"
             className.startsWith("com.alipay.mobile.") -> "alipay.mobile"
             className.startsWith("com.alipay.android.app.") -> "alipay.android.app"
             className.startsWith("android.") || className.startsWith("androidx.") -> "系统视图"
@@ -262,8 +297,8 @@ internal object PaymentNodeAdapter {
         val summary = "$rootState，最深层级=$deepest，可见节点=$visible，缺失=$missing，文本=${indicators?.count ?: text.size}，描述=$descriptions"
         if (!complete) return ReadResult(null, visited, "$summary · $blocked", missing > 16)
         if (indicators != null) return ReadResult(null, visited, "$summary · ${indicators.summary()}")
-        if (missing > 0 || text.isEmpty()) {
-            val reason = if (missing > 0) "窗口节点不完整" else "无可用的可见字段"
+        if (text.isEmpty() || missing > 3) {
+            val reason = if (missing > 3) "窗口节点不完整" else "无可用的可见字段"
             return ReadResult(null, visited, "$summary · $reason", true)
         }
         val stable = !transferBill && outgoing == WechatOutgoing.TRANSFER &&
@@ -271,11 +306,17 @@ internal object PaymentNodeAdapter {
         val fields = if (transferBill) {
             TransferBill.fields(text) ?: return ReadResult(null, visited, "$summary · " + TransferBill.shape(text))
         } else outgoing?.fields(text, nativeCompletion, groups, stable) ?: fromText(text, nativeCompletion, groups)
+        if (missing > 0) {
+            val highConfidencePartial = !fields.excluded && (fields.amounts.isNotEmpty() || (outgoing != null && fields.nativeCompletion))
+            if (!highConfidencePartial) {
+                return ReadResult(null, visited, "$summary · 窗口节点不完整", true)
+            }
+        }
         val shape = if (!transferBill && outgoing == WechatOutgoing.TRANSFER) {
             " · 成功标题=${fields.statuses.any { it in source.success }}，待收款提示=${text.any { WechatOutgoing.waitingForRecipient(it) }}" +
                 "，复核=$stable，结构=" + WechatOutgoing.shape(text) + "，币符独立=${text.any { it == "￥" || it == "¥" }}，金额冲突=${fields.multipleCurrencyNodes}"
         } else ""
-        return ReadResult(fields, visited, summary + shape)
+        return ReadResult(fields, visited, summary + shape, refreshNeeded = missing > 0)
     }
 
     // Only allow structured receipt tokens from descriptions, never free-form alternatives.

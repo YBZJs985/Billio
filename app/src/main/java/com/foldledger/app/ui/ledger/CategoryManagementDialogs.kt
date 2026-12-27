@@ -293,20 +293,19 @@ internal fun CategoryEditorDialog(
                 }
             }
         }
-    }
-
-    FoldLedgerRetainedOverlay(Unit.takeIf { showIconPicker }) { _, open ->
-        CategoryIconPickerOverlay(
-            selectedIconKey = iconKey,
-            categoryNameHint = name,
-            onSelectIconKey = { picked ->
-                userManuallyPickedIcon = true
-                iconKey = picked
-                showIconPicker = false
-            },
-            onDismiss = { showIconPicker = false },
-            open = open
-        )
+        FoldLedgerRetainedOverlay(Unit.takeIf { showIconPicker }) { _, open ->
+            CategoryIconPickerOverlay(
+                selectedIconKey = iconKey,
+                categoryNameHint = name,
+                onSelectIconKey = { picked ->
+                    userManuallyPickedIcon = true
+                    iconKey = picked
+                    showIconPicker = false
+                },
+                onDismiss = { showIconPicker = false },
+                open = open
+            )
+        }
     }
 }
 

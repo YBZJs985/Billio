@@ -122,20 +122,23 @@ class PaymentNoticeListener : NotificationListenerService() {
                 bank && BankNoticeParser.isSms(pkg) -> title.matches(Regex("""(?:\+?86)?955\d{2}"""))
                 issuer != null -> title in setOf("京东白条", "白条", "抖音月付", "美团月付", "还款成功", "京东金融", "京东", "抖音", "美团") || title.startsWith(issuer) || title.startsWith("京东白条")
                 bank -> true
-                source == PaymentSource.WECHAT -> title in setOf("微信支付", "微信支付凭证", "微信支付通知")
-                else -> title in setOf("小荷包", "蚂蚁小荷包", "支付宝小荷包", "小荷包转入成功", "小荷包扣款成功", "支出提醒", "交易提醒", "付款成功", "支付成功", "支付宝", "支付宝支付", "花呗还款成功", "还款成功", "账单提醒")
+                source == PaymentSource.WECHAT -> title.replace(Regex("""^[\[【(（]\d+条[\]】)）]\s*"""), "") in
+                    setOf("微信支付", "微信支付凭证", "微信支付助手", "微信支付通知")
+                else -> PaymentNoticeParser.isTrustedAlipayTitle(title)
             }
             val body = if (trusted) PaymentNoticeParser.visibleBody(n) else null
             if (body != null && (bank || source == PaymentSource.ALIPAY) && issuer == null) {
                 scope.launch {
-                    try {
-                        val channel = if (bank) PaymentSource.BANK_CARD else PaymentSource.ALIPAY
-                        if (channel !in container.preferencesRepository.enabledPaymentSources.first()) return@launch
-                        if (!container.assetAccounts.pocketReceipt("$title $body", sbn.postTime)) {
-                            routeNotice(sbn, pkg, source, issuer, bank, title, body)
-                        }
+                    val channel = if (bank) PaymentSource.BANK_CARD else PaymentSource.ALIPAY
+                    if (channel !in container.preferencesRepository.enabledPaymentSources.first()) return@launch
+                    val handledByPocket = try {
+                        container.assetAccounts.pocketReceipt("$title $body", sbn.postTime)
                     } catch (error: RuntimeException) {
                         diagnostics.error(null, "核对专款通知", error)
+                        false
+                    }
+                    if (!handledByPocket) {
+                        routeNotice(sbn, pkg, source, issuer, bank, title, body)
                     }
                 }
                 return
@@ -234,9 +237,11 @@ class PaymentNoticeListener : NotificationListenerService() {
                 val checked = PaymentNoticeParser.read(source, sbn.notification, sbn.postTime, now, connectedAt, true)
                 val accepted = checked.amountMinor != null || checked.manualAmount
                 diagnostics.noticeDetail(trace, sbn.notification, checked.amountMinor != null && !checked.packetIncome)
+                val rawTitle = sbn.notification.extras
+                    ?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
                 if (diagnostics.capture.accepts(sbn.packageName) || accepted || checked.reason.startsWith("亲情卡") ||
-                    (source == PaymentSource.ALIPAY && AlipayFamily.trusted(sbn.notification.extras
-                        ?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty())))
+                    (source == PaymentSource.ALIPAY && (PaymentNoticeParser.isTrustedAlipayTitle(rawTitle) ||
+                        PaymentNoticeParser.isAcceptedTitle(source, rawTitle))))
                     diagnostics.log(trace, PaymentStep.RECOGNITION, "支付通知 · " +
                         (if (accepted) "" else "未入队 · ") + checked.reason)
                 val amount = checked.amountMinor
@@ -281,15 +286,21 @@ class PaymentNoticeListener : NotificationListenerService() {
             val record = decision.row ?: return
             if (source != PaymentSource.MERCHANT_APP &&
                 container.preferencesRepository.autoAccountingMode.first() == AutoAccountingMode.SILENT) {
-                val receipt = container.autoAccounting.confirmSilently(record.id)
-                if (receipt != null) {
-                    diagnostics.log(trace, PaymentStep.ACTION, "无无障碍服务，无感记账已完成")
-                    diagnostics.journalNotice("支付通知 · 无感记账已完成")
-                    PaymentAccessibilityService.postSavedNotification(this, receipt)
-                    return
+                val missingMerchant = record.merchant.isNullOrBlank() && record.suggestedNote.isBlank() && record.amountMinor > 0L
+                if (missingMerchant) {
+                    diagnostics.log(trace, PaymentStep.ACTION, "未识别到商户名称，保留待确认并转备用通知")
+                    diagnostics.journalNotice("支付通知 · 商户未知，转待确认补填商户")
+                } else {
+                    val receipt = container.autoAccounting.confirmSilently(record.id)
+                    if (receipt != null) {
+                        diagnostics.log(trace, PaymentStep.ACTION, "无无障碍服务，无感记账已完成")
+                        diagnostics.journalNotice("支付通知 · 无感记账已完成")
+                        PaymentAccessibilityService.postSavedNotification(this, receipt)
+                        return
+                    }
+                    diagnostics.log(trace, PaymentStep.ACTION, "需核对交易、金额或分类，转备用通知")
+                    diagnostics.journalNotice("支付通知 · 无感记账未完成（需核对交易、金额或分类），转备用通知")
                 }
-                diagnostics.log(trace, PaymentStep.ACTION, "需核对交易、金额或分类，转备用通知")
-                diagnostics.journalNotice("支付通知 · 无感记账未完成（需核对交易、金额或分类），转备用通知")
             }
             diagnostics.log(trace, PaymentStep.QUEUE, "待确认账单已保存，等待无障碍弹窗")
             val status = PaymentAccessibilityService.postPendingNotification(this)
@@ -306,15 +317,37 @@ class PaymentNoticeListener : NotificationListenerService() {
         private val SYSTEM_PUSH_PACKAGES = setOf(
             XIAOMI_PUSH_PACKAGE,
             "com.huawei.android.pushagent",
+            "com.huawei.hwid",
             "com.hihonor.pushagent",
+            "com.hihonor.android.pushagent",
             "com.heytap.mcs",
+            "com.heytap.push",
             "com.coloros.mcs",
+            "com.oplus.mcs",
+            "com.oplus.push",
+            "com.oplus.notificationmanager",
             "com.vivo.pushservice",
-            "com.meizu.cloud"
+            "com.meizu.cloud",
+            "com.meizu.ups.push.android",
+            "com.sec.spp.push"
         )
+
+        private val lastRebindAttemptMs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
 
         internal fun isTrustedDelegatedSender(pkg: String, opPkg: String?): Boolean =
             opPkg == null || opPkg == pkg || opPkg in SYSTEM_PUSH_PACKAGES
+
+        internal fun requestRebindIfAuthorized(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !authorized(context)) return false
+            val now = android.os.SystemClock.elapsedRealtime()
+            val prev = lastRebindAttemptMs.get()
+            if (prev != Long.MIN_VALUE && now - prev in 0L..15_000L) return false
+            if (!lastRebindAttemptMs.compareAndSet(prev, now)) return false
+            return runCatching {
+                requestRebind(ComponentName(context.applicationContext, PaymentNoticeListener::class.java))
+                true
+            }.getOrDefault(false)
+        }
 
         internal fun authorized(context: Context): Boolean = if (Build.VERSION.SDK_INT >= 27) {
             context.getSystemService(NotificationManager::class.java)

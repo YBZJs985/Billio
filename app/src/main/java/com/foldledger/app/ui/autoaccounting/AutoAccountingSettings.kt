@@ -129,6 +129,7 @@ internal fun AutoAccountingSettings(
     val sources by preferences.paymentSourceOptions.collectAsStateWithLifecycle(emptySet())
     val mode by preferences.autoAccountingMode.collectAsStateWithLifecycle(AutoAccountingMode.CONFIRM)
     val popupStyle by preferences.paymentPopupStyle.collectAsStateWithLifecycle(PaymentPopupStyle.SYSTEM)
+    val ocrFallbackEnabled by preferences.ocrFallbackEnabled.collectAsStateWithLifecycle(false)
     val diagnosticState by diagnostics.state.collectAsStateWithLifecycle()
     LaunchedEffect(diagnosticState.connected, diagnosticState.listenerConnected) { authorized = permissionGranted() }
     val scope = rememberCoroutineScope()
@@ -161,10 +162,13 @@ internal fun AutoAccountingSettings(
                 scope.launch { preferences.setPaymentPopupStyle(chosen) }
             }
             PaymentPreviews(spec, diagnostics)
-            PaymentSourcesCard(master, sources) { source, enabled ->
-                scope.launch { preferences.setPaymentSource(source, enabled) }
-            }
-            PaymentSettingsTools(authorized && !noticeOnly, openPermission, { onDiagnosticChange(true) },
+    PaymentSourcesCard(master, sources) { source, enabled ->
+        scope.launch { preferences.setPaymentSource(source, enabled) }
+    }
+    if (!noticeOnly) PaymentOcrFallbackCard(master, ocrFallbackEnabled) { enabled ->
+        scope.launch { preferences.setOcrFallbackEnabled(enabled) }
+    }
+    PaymentSettingsTools(authorized && !noticeOnly, openPermission, { onDiagnosticChange(true) },
                 diagnosticState.listenerConnected)
         }
     }
@@ -350,6 +354,45 @@ private fun PaymentSourcesCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PaymentOcrFallbackCard(
+    master: Boolean,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    val supported = android.os.Build.VERSION.SDK_INT >= 30
+    Column(verticalArrangement = Arrangement.spacedBy(Workspace.ToolbarGap)) {
+        Text(
+            "识别补救",
+            modifier = Modifier.padding(horizontal = 4.dp).semantics { heading() },
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Colors.InkSecondary
+        )
+        SettingsCard {
+            FoldLedgerSelectionRow(
+                label = "截图文字识别（本机 OCR）",
+                checked = enabled,
+                onCheckedChange = onToggle,
+                enabled = master && supported,
+                horizontalPadding = 0.dp
+            ) { title ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BillioFeatureIcon(glyph = BillioFeatureGlyph.DIAGNOSTIC_SCAN, size = 24.dp)
+                    Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Colors.WarmInk)
+                }
+            }
+            PaymentSettingsDivider(Modifier.padding(start = 38.dp))
+            FoldLedgerBody(
+                if (!supported) "需要 Android 11 或更高版本。"
+                else "仅在已适配的微信小程序、钱包或订单页面读不到无障碍文字时，由本机离线识别屏幕文字，结果仍须通过强回执校验。截图不保存、不上传；关闭时不截屏。",
+                Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                secondary = true
+            )
         }
     }
 }

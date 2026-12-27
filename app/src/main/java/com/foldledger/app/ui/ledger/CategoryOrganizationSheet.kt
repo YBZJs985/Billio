@@ -246,56 +246,55 @@ internal fun CategoryOrganizationSheet(
                 }
             }
         }
+        CategoryOrganizationActionDialogs(
+            dialogState = actionDialog,
+            activeCategories = activeCategories,
+            txCounts = txCounts,
+            onDismiss = { actionDialog = null },
+            onRequestConfirmMove = { sub, targetPrimary ->
+                launchPreview {
+                    val preview = onPreviewMoveSubCategory(sub.id, targetPrimary.id)
+                    CategoryOrgActionDialog.ConfirmMoveSub(sub, targetPrimary, preview)
+                }
+            },
+            onRequestConfirmMerge = { source, target ->
+                launchPreview {
+                    val preview = onPreviewMergeCategories(source.id, target.id)
+                    CategoryOrgActionDialog.ConfirmMerge(source, target, preview)
+                }
+            },
+            onExecuteArchive = { catId, archived ->
+                scope.launch {
+                    onSetCategoryArchived(catId, archived)
+                        .onSuccess {
+                            refreshTxCounts()
+                            onNotify(if (archived) "已隐藏分类，历史账单正常保留" else "已恢复分类显示")
+                        }
+                        .onFailure { err -> onNotify(err.message ?: "操作失败") }
+                }
+            },
+            onExecuteMoveSub = { subId, targetPrimaryId ->
+                scope.launch {
+                    onMoveSubCategoryToPrimary(subId, targetPrimaryId)
+                        .onSuccess {
+                            refreshTxCounts()
+                            onNotify("已迁移二级分类")
+                        }
+                        .onFailure { err -> onNotify(err.message ?: "迁移失败") }
+                }
+            },
+            onExecuteMerge = { sourceId, targetId ->
+                scope.launch {
+                    onMergeCategoriesSafely(sourceId, targetId)
+                        .onSuccess {
+                            refreshTxCounts()
+                            onNotify("已合并分类")
+                        }
+                        .onFailure { err -> onNotify(err.message ?: "合并失败") }
+                }
+            }
+        )
     }
-
-    CategoryOrganizationActionDialogs(
-        dialogState = actionDialog,
-        activeCategories = activeCategories,
-        txCounts = txCounts,
-        onDismiss = { actionDialog = null },
-        onRequestConfirmMove = { sub, targetPrimary ->
-            launchPreview {
-                val preview = onPreviewMoveSubCategory(sub.id, targetPrimary.id)
-                CategoryOrgActionDialog.ConfirmMoveSub(sub, targetPrimary, preview)
-            }
-        },
-        onRequestConfirmMerge = { source, target ->
-            launchPreview {
-                val preview = onPreviewMergeCategories(source.id, target.id)
-                CategoryOrgActionDialog.ConfirmMerge(source, target, preview)
-            }
-        },
-        onExecuteArchive = { catId, archived ->
-            scope.launch {
-                onSetCategoryArchived(catId, archived)
-                    .onSuccess {
-                        refreshTxCounts()
-                        onNotify(if (archived) "已隐藏分类，历史账单正常保留" else "已恢复分类显示")
-                    }
-                    .onFailure { err -> onNotify(err.message ?: "操作失败") }
-            }
-        },
-        onExecuteMoveSub = { subId, targetPrimaryId ->
-            scope.launch {
-                onMoveSubCategoryToPrimary(subId, targetPrimaryId)
-                    .onSuccess {
-                        refreshTxCounts()
-                        onNotify("已迁移二级分类")
-                    }
-                    .onFailure { err -> onNotify(err.message ?: "迁移失败") }
-            }
-        },
-        onExecuteMerge = { sourceId, targetId ->
-            scope.launch {
-                onMergeCategoriesSafely(sourceId, targetId)
-                    .onSuccess {
-                        refreshTxCounts()
-                        onNotify("已合并分类")
-                    }
-                    .onFailure { err -> onNotify(err.message ?: "合并失败") }
-            }
-        }
-    )
 }
 
 @Composable

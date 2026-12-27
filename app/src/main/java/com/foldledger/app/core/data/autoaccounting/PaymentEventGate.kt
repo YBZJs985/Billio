@@ -5,6 +5,7 @@ internal enum class PaymentRoute(val label: String) {
     CHAT("微信聊天"), TRANSFER_DETAIL("微信转账详情"), BILL("微信网页容器"),
     TRANSFER("微信转账"), RED_PACKET("微信发红包"),
     APP_ENTRY("支付宝启动"), APP_RETURN("支付宝跳转"), PAY_CODE("微信付款码"), MERCHANT("微信商户收银台"), FRAGMENT("微信原生容器"),
+    WECHAT_CONTAINER("微信小程序/轻应用候选"), WECHAT_WALLET("微信钱包/订单结果候选"), ALIPAY_MSP("支付宝 MSP 收银台"),
     NATIVE_RESULT("原生结果候选"), OTHER("其他应用页面"), VIEW("普通视图事件")
 }
 
@@ -17,7 +18,12 @@ internal data class ReceiptVisit(
     val outgoing: WechatOutgoing? = null,
     val billFor: Long? = null,
     val detailRoute: PaymentRoute? = null,
-    val noticeOnly: Boolean = false
+    val noticeOnly: Boolean = false,
+    /**
+     * 页面类名本身即可疑的独立候选：没有前置付款入口时可只读核对，
+     * 只能由 PaymentStandaloneRules 的强回执规则采纳，不能走入口后的宽松分支。
+     */
+    val standalone: PaymentRoute? = null
 ) {
     fun nativeKey(prefix: String): String? =
         if (native && (checkout || verifiedReturn)) "$prefix:$attempt" else null
@@ -39,7 +45,11 @@ internal class PaymentEventGate {
         val at: Long,
         val checkout: Boolean
     ) {
-        val lifetime: Long get() = if (route == PaymentRoute.CHECKOUT) 120_000L else 20_000L
+        val lifetime: Long get() = when (route) {
+            PaymentRoute.CHECKOUT, PaymentRoute.WECHAT_CONTAINER, PaymentRoute.WECHAT_WALLET,
+            PaymentRoute.ALIPAY_MSP -> 120_000L
+            else -> 20_000L
+        }
     }
 
     private fun Entry.outgoing() = when (route) {
@@ -198,6 +208,27 @@ internal class PaymentEventGate {
                 }
                 PaymentGateResult(route, "仅等待新商户付款通知，不读取付款码", entry?.attempt)
             }
+            PaymentRoute.WECHAT_CONTAINER, PaymentRoute.WECHAT_WALLET, PaymentRoute.ALIPAY_MSP -> {
+                val validSource = (route == PaymentRoute.ALIPAY_MSP && window.source == PaymentSource.ALIPAY) ||
+                    (route != PaymentRoute.ALIPAY_MSP && window.source == PaymentSource.WECHAT)
+                if (!validSource || window.id < 0) {
+                    reset()
+                    return PaymentGateResult(route, "候选页面来源或窗口无效，跳过只读核对")
+                }
+                val previous = active?.takeIf { it.window == window && it.standalone == route }
+                val visit = previous ?: ReceiptVisit(
+                    window, now, native = true, checkout = true, standalone = route
+                ).also { missed = null }
+                active = visit
+                // 候选页持续收到内容事件时，用当前前台事件为它续期；离页后的 OTHER/CHAT 会清空资格。
+                entry = Entry(window, route, visit.attempt, now, checkout = true)
+                return PaymentGateResult(
+                    route,
+                    if (previous == null) "已适配页面 · 尚无入口，先只读核对强回执"
+                    else "已适配页面内容更新 · 继续核对强回执",
+                    visit.attempt, visit
+                )
+            }
             PaymentRoute.TRANSFER, PaymentRoute.RED_PACKET, PaymentRoute.MERCHANT -> {
                 if (start?.window != window || start?.route != route) missed = null
                 if (window.source != PaymentSource.WECHAT) {
@@ -242,7 +273,7 @@ internal class PaymentEventGate {
                 }
             }
             PaymentRoute.SCAN, PaymentRoute.VERIFY, PaymentRoute.CHECKOUT -> {
-                if (route == PaymentRoute.CHECKOUT && start?.outgoing() != null && active == null) {
+                if ((route == PaymentRoute.CHECKOUT || route == PaymentRoute.VERIFY) && start?.outgoing() != null && active == null) {
                     return PaymentGateResult(route, "微信发送验证中，保留现场资格", start.attempt)
                 }
                 missed = null
@@ -307,6 +338,9 @@ internal class PaymentEventGate {
                         verifiedReturn = window.source == PaymentSource.ALIPAY)
                 }
                 val visit = active?.takeIf { it.window == window }
+                if (visit?.standalone != null && window.id >= 0 && window.source == visit.window.source) {
+                    entry = Entry(window, visit.standalone, visit.attempt, now, checkout = true)
+                }
                 PaymentGateResult(
                     route, when {
                         visit == null -> "尚无当前窗口的付款结果页事件"
@@ -370,7 +404,7 @@ internal class PaymentEventGate {
     private companion object {
         /** 这些入口之后的新窗口才允许作为“没有成功字样”的通用付款完成页候选。 */
         val GENERIC_RECEIPT_PARENTS = setOf(
-            PaymentRoute.CHECKOUT, PaymentRoute.VERIFY, PaymentRoute.MERCHANT
+            PaymentRoute.CHECKOUT, PaymentRoute.VERIFY, PaymentRoute.MERCHANT, PaymentRoute.ALIPAY_MSP
         )
         val FRAGMENT_RESULT_PARENTS = setOf(
             PaymentRoute.MERCHANT, PaymentRoute.PAY_CODE, PaymentRoute.CHECKOUT,

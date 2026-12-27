@@ -475,7 +475,8 @@ internal fun PaymentConfirmation(
                     amountText = next.filter { it.isDigit() || it == '.' }.take(12)
                 },
                 amountEditable, note, { note = it.take(80) }, wide, outer, ime.isImeVisible, modifier,
-                if (record.detectedType == com.foldledger.app.core.model.TransactionType.INCOME) "到账金额" else "实付金额"
+                if (record.detectedType == com.foldledger.app.core.model.TransactionType.INCOME) "到账金额" else "实付金额",
+                if (record.merchant.isNullOrBlank() && record.suggestedNote.isBlank()) "输入商户或备注" else "填写备注"
             )
         }
         if (wide) {
@@ -530,7 +531,8 @@ private fun ClaimCategories(rows: List<com.foldledger.app.core.reimbursement.Cla
 private fun PaymentSummary(
     amountText: String, onAmountChange: (String) -> Unit, amountEditable: Boolean,
     note: String, onNoteChange: (String) -> Unit,
-    wide: Boolean, outer: Boolean, ime: Boolean, modifier: Modifier, amountLabel: String
+    wide: Boolean, outer: Boolean, ime: Boolean, modifier: Modifier, amountLabel: String,
+    notePlaceholder: String = "填写备注"
 ) {
     val focus = LocalFocusManager.current
     val noteEditor: @Composable (Modifier) -> Unit = { fieldModifier ->
@@ -545,7 +547,7 @@ private fun PaymentSummary(
                     tint = RedesignTokens.InkSecondary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(7.dp))
             }
-            PaymentTextInput(note, onNoteChange, "账单备注", "填写备注",
+            PaymentTextInput(note, onNoteChange, "账单备注", notePlaceholder,
                 Modifier.weight(1f).then(if (outer) Modifier.heightIn(min = 48.dp) else Modifier),
                 align = if (outer || wide || ime) TextAlign.Start else TextAlign.Center)
             if (!outer) {

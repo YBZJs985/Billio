@@ -98,7 +98,13 @@ internal data class PaymentSystemStatus(
             val channel = notifications.getNotificationChannel(PaymentAccessibilityService.NOTICE_CHANNEL)
             return PaymentSystemStatus(
                 authorized = authorized,
-                listenerAuthorized = PaymentNoticeListener.authorized(context),
+                listenerAuthorized = PaymentNoticeListener.authorized(context).also { granted ->
+                    if (granted) {
+                        val connected = (context.applicationContext as? com.foldledger.app.FoldLedgerApplication)
+                            ?.appContainer?.paymentDiagnostics?.state?.value?.listenerConnected ?: true
+                        if (!connected) PaymentNoticeListener.requestRebindIfAuthorized(context)
+                    }
+                },
                 backgroundRestricted = if (Build.VERSION.SDK_INT >= 28) {
                     context.getSystemService(ActivityManager::class.java).isBackgroundRestricted
                 } else null,

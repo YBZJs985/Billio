@@ -260,7 +260,7 @@ internal fun Modifier.glassSelection(
 internal val panelShadow get() = Glass.penumbra.copy(alpha = if (Colors.isDark) .32f else .16f)
 
 @Composable
-internal fun Modifier.modalGlass(shape: Shape): Modifier {
+internal fun Modifier.modalGlass(shape: Shape, nested: Boolean = false): Modifier {
     val dark = Colors.isDark
     val translucent = LocalView.current.isHardwareAccelerated && !LocalPaymentWindow.current
     val fill = Glass.panel
@@ -270,7 +270,12 @@ internal fun Modifier.modalGlass(shape: Shape): Modifier {
         Glass.light.copy(alpha = if (dark) .31f else .94f)
     ))
     return clip(shape).border(1.dp, edge, shape).drawWithCache {
-        val alpha = if (!translucent) 1f else if (dark) .84f else .76f
+        val alpha = when {
+            !translucent -> 1f
+            nested -> .97f
+            dark -> .84f
+            else -> .76f
+        }
         val wash = Brush.verticalGradient(listOf(fill.copy(alpha = (alpha + .08f).coerceAtMost(1f)),
             fill.copy(alpha = alpha), fill.copy(alpha = (alpha + .05f).coerceAtMost(1f))))
         val light = Brush.radialGradient(listOf(Glass.light.copy(alpha = if (dark) .07f else .22f),

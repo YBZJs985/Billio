@@ -69,6 +69,7 @@ class PreferencesRepository(private val context: Context) : UserPreferencesStore
         val AUTO_ACCOUNTING_ENABLED = booleanPreferencesKey("auto_accounting_enabled")
         val AUTO_ACCOUNTING_MODE = stringPreferencesKey("auto_accounting_mode")
         val AUTO_ACCOUNTING_POPUP_STYLE = stringPreferencesKey("auto_accounting_popup_style")
+        val AUTO_ACCOUNTING_OCR_FALLBACK = booleanPreferencesKey("auto_accounting_ocr_fallback")
         val NAV_RAIL_SIDE = stringPreferencesKey("nav_rail_side")
         val LIVING_COST_INCLUDE_ONE_OFF = booleanPreferencesKey("living_cost_include_one_off")
         val ACTIVE_LEDGER_ID = longPreferencesKey("active_ledger_book_id")
@@ -175,6 +176,15 @@ class PreferencesRepository(private val context: Context) : UserPreferencesStore
 
     suspend fun setAutoAccountingMode(mode: AutoAccountingMode) {
         context.settingsDataStore.edit { prefs -> prefs[Keys.AUTO_ACCOUNTING_MODE] = mode.name }
+    }
+
+    /** 截图 OCR 补救默认关闭；只有用户在设置页显式开启后才会截屏。 */
+    val ocrFallbackEnabled: Flow<Boolean> = safeDataFlow.map { prefs ->
+        prefs[Keys.AUTO_ACCOUNTING_OCR_FALLBACK] ?: false
+    }.distinctUntilChanged()
+
+    suspend fun setOcrFallbackEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs -> prefs[Keys.AUTO_ACCOUNTING_OCR_FALLBACK] = enabled }
     }
 
     val paymentPopupStyle: Flow<PaymentPopupStyle> = safeDataFlow.map { prefs ->

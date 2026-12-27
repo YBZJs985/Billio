@@ -32,6 +32,8 @@ internal val LocalPaymentWindow = staticCompositionLocalOf { false }
 
 internal val LocalDialogFocus = staticCompositionLocalOf<DialogFocus?> { null }
 
+internal val LocalDialogDepth = staticCompositionLocalOf { 0 }
+
 @Composable
 internal fun RequestDialogFocus(open: Boolean) {
     val owner = LocalDialogFocus.current
