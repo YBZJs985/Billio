@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.assets
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import androidx.compose.foundation.Image
 import androidx.compose.ui.platform.testTag
@@ -185,8 +186,13 @@ internal fun BrandField(key: String?, name: String, kind: AssetAccountKind, pend
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         row.forEach { item ->
                             val selected = key == item.key
-                            Column(Modifier.weight(1f).clip(Workspace.ControlShape)
-                                .background(if (selected) Colors.WarmSelectedChip else androidx.compose.ui.graphics.Color.Transparent)
+                            Column(Modifier.weight(1f)
+                                .foldConcentricSelection(
+                                    selected = selected,
+                                    shape = Workspace.ControlShape,
+                                    idle = androidx.compose.ui.graphics.Color.Transparent,
+                                    compact = true
+                                )
                                 .selectable(selected, role = Role.RadioButton) { pick(item.key, item, null); show = false }
                                 .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(5.dp)) {

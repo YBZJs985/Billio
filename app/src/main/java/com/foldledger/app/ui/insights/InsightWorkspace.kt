@@ -1,6 +1,6 @@
 package com.foldledger.app.ui.insights
+import com.foldledger.app.ui.components.foldConcentricSelection
 import com.foldledger.app.ui.components.previewPress
-import com.foldledger.app.ui.components.glassSelection
 import com.foldledger.app.ui.components.liquidPreview
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -183,13 +183,14 @@ internal fun InsightDesk(
                     items(controls.layout.visible, key = { it.key }) { card ->
                         val active = page == card.key
                         val source = remember { MutableInteractionSource() }
-                        Row(Modifier.fillMaxWidth().heightIn(min = 51.dp).clip(FoldLedgerWorkspaceTokens.InsetShape)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 51.dp)
                             .previewPress(source)
-                            .then(when {
-                                !active -> Modifier
-                                liquidPreview -> Modifier.glassSelection(compact = true)
-                                else -> Modifier.background(RedesignTokens.AccentYellowSoft)
-                            })
+                            .foldConcentricSelection(
+                                selected = active,
+                                shape = FoldLedgerWorkspaceTokens.InsetShape,
+                                idle = androidx.compose.ui.graphics.Color.Transparent,
+                                compact = true
+                            )
                             .foldInteractionLayer(source)
                             .selectable(active, source, null, role = androidx.compose.ui.semantics.Role.Tab, onClick = { select(card.key) })
                             .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,

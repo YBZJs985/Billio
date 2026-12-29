@@ -6,6 +6,7 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
@@ -14,9 +15,11 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawOutline
@@ -28,6 +31,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -211,78 +215,109 @@ internal fun Modifier.glassFinish(shape: Shape, kind: GlassSurface, live: Boolea
     }
 }
 
+/**
+ * 计算与外层形状保持严格同心关系的圆角矩形（内角半径 = 外角半径 - 内收间距），
+ * 杜绝圆角矩形外框内部画出正圆或全圆胶囊导致四角露出大块白角。
+ */
+internal fun concentricInsetRoundRect(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    insetPx: Float,
+    outerSize: Size,
+    shape: Shape?,
+    density: Density,
+    layoutDirection: LayoutDirection,
+    fallbackCornerPx: Float
+): RoundRect {
+    val w = (right - left).coerceAtLeast(0f)
+    val h = (bottom - top).coerceAtLeast(0f)
+    val maxInner = minOf(w, h) / 2f
+    if (shape is CornerBasedShape) {
+        val maxOuter = outerSize.minDimension / 2f
+        val ts = (shape.topStart.toPx(outerSize, density).coerceAtMost(maxOuter) - insetPx).coerceIn(0f, maxInner)
+        val te = (shape.topEnd.toPx(outerSize, density).coerceAtMost(maxOuter) - insetPx).coerceIn(0f, maxInner)
+        val be = (shape.bottomEnd.toPx(outerSize, density).coerceAtMost(maxOuter) - insetPx).coerceIn(0f, maxInner)
+        val bs = (shape.bottomStart.toPx(outerSize, density).coerceAtMost(maxOuter) - insetPx).coerceIn(0f, maxInner)
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        return RoundRect(
+            left = left,
+            top = top,
+            right = right,
+            bottom = bottom,
+            topLeftCornerRadius = CornerRadius(if (rtl) te else ts),
+            topRightCornerRadius = CornerRadius(if (rtl) ts else te),
+            bottomRightCornerRadius = CornerRadius(if (rtl) bs else be),
+            bottomLeftCornerRadius = CornerRadius(if (rtl) be else bs)
+        )
+    }
+    val r = fallbackCornerPx.coerceIn(0f, maxInner)
+    return RoundRect(left, top, right, bottom, CornerRadius(r))
+}
+
 // The lens uses the existing spring as its sole clock. A snap (reduced motion) has zero stretch.
 internal fun Modifier.glassSelection(
     count: Int = 1,
     target: Int = 0,
     position: State<Float>? = null,
     compact: Boolean = false,
-    navigation: Boolean = false
+    navigation: Boolean = false,
+    shape: Shape? = null,
+    inset: Dp? = null
 ): Modifier = drawWithCache {
     val cell = size.width / count
-    val dark = Colors.isDark
-    val tint = Colors.AccentYellow
-    val lens = if (liquidPreview) null else Brush.verticalGradient(
-        0f to Glass.light.copy(alpha = if (dark) .22f else .92f),
-        .20f to tint.copy(alpha = if (dark) .28f else .31f),
-        .84f to tint.copy(alpha = if (dark) .20f else .43f),
-        1f to tint.copy(alpha = .58f)
-    )
-    val stroke = Stroke(1.dp.toPx())
-    val glint = if (liquidPreview) null else Brush.verticalGradient(listOf(
-        Glass.light.copy(alpha = if (dark) .31f else .96f), tint.copy(alpha = .45f)
-    ))
-    val gap = if (compact) 1.dp.toPx() else 2.dp.toPx()
+    val defaultGap = when {
+        inset != null -> inset.toPx()
+        navigation || compact -> Workspace.SelectionCompactInset.toPx()
+        size.minDimension <= 42.dp.toPx() -> Workspace.SelectionCompactInset.toPx()
+        else -> Workspace.SelectionInset.toPx()
+    }
+    val gap = defaultGap.coerceIn(0f, size.minDimension / 4f)
+    val path = Path()
     onDrawBehind {
         val progress = position?.value ?: 0f
         val x = (if (layoutDirection == LayoutDirection.Rtl) count - 1 - progress else progress) * cell
         val stretch = minOf(abs(target - progress) * .13f, .12f) * cell
         val left = (x + gap - stretch).coerceAtLeast(gap)
         val right = (x + cell - gap + stretch).coerceAtMost(size.width - gap)
-        val rect = Size(right - left, size.height - gap * 2)
+        val top = gap
+        val bottom = size.height - gap
+        val rect = Size(right - left, bottom - top)
         if (rect.minDimension > 0f) {
-            val origin = Offset(left, gap)
-            val corner = CornerRadius(minOf(rect.minDimension / 2, if (compact) 14.dp.toPx() else rect.minDimension / 2))
-            if (navigation) {
-                drawRoundRect(Glass.navMist, origin, rect, CornerRadius(rect.minDimension / 2))
-            } else if (lens == null || glint == null) {
-                drawRoundRect(Glass.selectedMist, origin, rect, corner)
-            } else {
-                drawRoundRect(lens, origin, rect, corner)
-                drawRoundRect(glint, origin, rect, corner, style = stroke)
-            }
+            val fallbackCorner = minOf(rect.minDimension / 2f, if (compact) Workspace.ControlRadius.toPx() else rect.minDimension / 2f)
+            val rr = concentricInsetRoundRect(
+                left, top, right, bottom, gap, size, shape, this, layoutDirection,
+                if (navigation) rect.minDimension / 2f else fallbackCorner
+            )
+            path.reset()
+            path.addRoundRect(rr)
+            drawPath(path, if (navigation) Glass.navMist else Glass.selectionFill)
         }
     }
 }
 
-// The parent window already blurs its live content through focusBackdrop. Avoid an opaque
-// sheet tail and avoid sampling the foreground (text, controls and the keyboard stay sharp).
-internal val panelShadow get() = Glass.penumbra.copy(alpha = if (Colors.isDark) .32f else .16f)
+// 弹窗底板使用实色高质感表面（暖纸白 / 深岩），彻底消除底层页面与下层弹窗的透底重影。
+internal val panelShadow get() = Glass.penumbra.copy(alpha = if (Colors.isDark) .38f else .20f)
 
 @Composable
-internal fun Modifier.modalGlass(shape: Shape, nested: Boolean = false): Modifier {
+internal fun Modifier.modalGlass(shape: Shape): Modifier {
     val dark = Colors.isDark
-    val translucent = LocalView.current.isHardwareAccelerated && !LocalPaymentWindow.current
-    val fill = Glass.panel
+    val fill = Glass.modalSurface
     val edge = Brush.linearGradient(listOf(
-        Glass.light.copy(alpha = if (dark) .46f else .98f),
-        Glass.light.copy(alpha = if (dark) .16f else .68f),
-        Glass.light.copy(alpha = if (dark) .31f else .94f)
+        Glass.light.copy(alpha = if (dark) .22f else .98f),
+        Glass.hairline.copy(alpha = if (dark) .16f else .85f),
+        Glass.light.copy(alpha = if (dark) .14f else .92f)
     ))
-    return clip(shape).border(1.dp, edge, shape).drawWithCache {
-        val alpha = when {
-            !translucent -> 1f
-            nested -> .97f
-            dark -> .84f
-            else -> .76f
-        }
-        val wash = Brush.verticalGradient(listOf(fill.copy(alpha = (alpha + .08f).coerceAtMost(1f)),
-            fill.copy(alpha = alpha), fill.copy(alpha = (alpha + .05f).coerceAtMost(1f))))
-        val light = Brush.radialGradient(listOf(Glass.light.copy(alpha = if (dark) .07f else .22f),
-            Color.Transparent), center = Offset(size.width * .16f, 0f), radius = size.width.coerceAtLeast(1f) * .8f)
+    return clip(shape).border(Workspace.BorderHairline, edge, shape).drawWithCache {
+        val sheen = Brush.radialGradient(
+            listOf(Glass.light.copy(alpha = if (dark) .05f else .42f), Color.Transparent),
+            center = Offset(size.width * .18f, 0f),
+            radius = size.width.coerceAtLeast(1f) * .75f
+        )
         onDrawBehind {
-            drawRect(wash)
-            drawRect(light)
+            drawRect(fill)
+            drawRect(sheen)
         }
     }
 }

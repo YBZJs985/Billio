@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.reimbursement
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -78,8 +79,13 @@ private fun Summary(project: ClaimProject?, lines: List<ClaimLine>, category: Lo
             Rule()
             Strip {
                 lines.groupBy { it.category }.toList().sortedByDescending { it.second.sumClaims() }.forEach { (cat, items) ->
-                    Row(Modifier.clip(Shape.ChipShape)
-                        .background(if (category == cat.id) C.WarmSelectedChip else androidx.compose.ui.graphics.Color.Transparent)
+                    Row(Modifier
+                        .foldConcentricSelection(
+                            selected = category == cat.id,
+                            shape = Shape.ChipShape,
+                            idle = androidx.compose.ui.graphics.Color.Transparent,
+                            compact = true
+                        )
                         .clickable { filter(cat.id.takeUnless { category == it }) }.padding(7.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                         ClaimCategoryIcon(cat.name, 22.dp)

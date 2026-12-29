@@ -2,6 +2,7 @@ package com.foldledger.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.getValue
@@ -50,12 +52,14 @@ import androidx.compose.ui.Alignment
 import com.foldledger.app.core.designsystem.FoldLedgerActionTokens
 import com.foldledger.app.core.designsystem.FoldLedgerColors
 import com.foldledger.app.core.designsystem.FoldLedgerWorkspaceTokens
+import com.foldledger.app.core.designsystem.GlassPalette
 import com.foldledger.app.core.designsystem.LocalFoldLedgerAppearance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
@@ -431,10 +435,51 @@ fun FoldLedgerModalContainer(
         return
     }
     val playback = LocalMotionPlayback.current
-    val nested = LocalDialogDepth.current > 0
+    val isCompactAlert = size == OverlaySize.CONFIRMATION
+    val stack = LocalDialogOverlayStack.current
+    val dialogId = remember(stack) { stack.allocateId() }
+    if (!embedded) {
+        DisposableEffect(stack, dialogId) {
+            stack.register(dialogId, isCompactAlert, open)
+            onDispose { stack.unregister(dialogId) }
+        }
+        LaunchedEffect(stack, dialogId, isCompactAlert, open) {
+            stack.update(dialogId, isCompactAlert, open)
+        }
+    }
+    val coveredByFull by remember(stack, dialogId, embedded) {
+        derivedStateOf { !embedded && stack.isCoveredByFullDialog(dialogId) }
+    }
+    val coveredByAlert by remember(stack, dialogId, embedded) {
+        derivedStateOf { !embedded && stack.isCoveredByAlertOnly(dialogId) }
+    }
+    val hasLowerDialog by remember(stack, dialogId, embedded) {
+        derivedStateOf { !embedded && stack.hasOpenLowerDialog(dialogId) }
+    }
+    val stackDuration = if (reduceMotion) 0 else FoldLedgerMotion.PANEL_EXIT_MS * playback
+    val stackAlphaTarget = if (coveredByFull) 0f else 1f
+    val stackAlpha by animateFloatAsState(
+        targetValue = stackAlphaTarget,
+        animationSpec = FoldLedgerMotion.settle(stackDuration),
+        label = "dialog_stack_alpha"
+    )
+    val stackScaleTarget = when {
+        coveredByFull -> 0.96f
+        coveredByAlert -> 0.975f
+        else -> 1f
+    }
+    val stackScale by animateFloatAsState(
+        targetValue = stackScaleTarget,
+        animationSpec = FoldLedgerMotion.settle(stackDuration),
+        label = "dialog_stack_scale"
+    )
 
     val surface: @Composable () -> Unit = {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = stackAlpha }
+        ) {
             val presentation = presentationOverride ?: resolveOverlayPresentation(maxWidth, maxHeight)
             val atBottom = when (placement) {
                 OverlayPlacement.BOTTOM_SHEET -> true
@@ -448,19 +493,20 @@ fun FoldLedgerModalContainer(
                 exit = if (feedback == null || reduceMotion) FoldLedgerMotion.scrimExit(reduceMotion)
                     else foldFadeOut(feedback.duration(feedback.panelMs) * playback)
             ) {
+                val scrimColor = when {
+                    embedded && LocalPaymentWindow.current -> FoldLedgerColors.ScrimOverlay
+                    !open && !isCompactAlert && hasLowerDialog -> Color.Transparent
+                    isCompactAlert -> GlassPalette.modalAlertScrim
+                    else -> GlassPalette.modalScrim
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        // External payment windows have no access to the app's backdrop.
-                        .then(if (embedded && LocalPaymentWindow.current)
-                            Modifier.background(FoldLedgerColors.ScrimOverlay)
-                            else if (nested)
-                                Modifier.background(FoldLedgerColors.ScrimOverlay.copy(alpha = if (FoldLedgerColors.isDark) .32f else .18f))
-                            else Modifier.background(FoldLedgerColors.ScrimOverlay.copy(alpha = if (FoldLedgerColors.isDark) .14f else .05f)))
+                        .background(scrimColor)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            enabled = dismissOnClickOutside && open,
+                            enabled = dismissOnClickOutside && open && !coveredByFull && !coveredByAlert,
                             onClick = onDismissRequest
                         )
                 )
@@ -484,10 +530,15 @@ fun FoldLedgerModalContainer(
                     val shadowBlur = style?.panelShadow?.dp ?: 18.dp
                     // 将阴影外扩留白包入 AnimatedVisibility 的离屏层内部，消除动画末帧阴影突现闪烁
                     Box(
-                        modifier = Modifier.padding(
-                            horizontal = if (embedded) 8.dp else 16.dp,
-                            vertical = if (embedded || atBottom) 16.dp else 22.dp
-                        )
+                        modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = stackScale
+                                scaleY = stackScale
+                            }
+                            .padding(
+                                horizontal = if (embedded) 8.dp else 16.dp,
+                                vertical = if (embedded || atBottom) 16.dp else 22.dp
+                            )
                     ) {
                         Column(
                             modifier = modifier
@@ -500,12 +551,12 @@ fun FoldLedgerModalContainer(
                                     elevationDp = 6.dp,
                                     blurDp = shadowBlur
                                 )
-                                .modalGlass(shape, nested = nested)
-                                .pointerInput(open) {
+                                .modalGlass(shape)
+                                .pointerInput(open, coveredByFull, coveredByAlert) {
                                     awaitPointerEventScope {
                                         while (true) {
                                             val event = awaitPointerEvent(PointerEventPass.Initial)
-                                            if (!open) {
+                                            if (!open || coveredByFull || coveredByAlert) {
                                                 event.changes.forEach { it.consume() }
                                             }
                                         }
@@ -540,7 +591,14 @@ fun FoldLedgerModalContainer(
         }
     }
     if (embedded) surface()
-    else FoldLedgerEdgeDialog(onDismissRequest, open, dismissOnBackPress, dismissOnClickOutside, surface)
+    else FoldLedgerEdgeDialog(
+        onDismissRequest = onDismissRequest,
+        open = open,
+        dismissOnBackPress = dismissOnBackPress && !coveredByFull && !coveredByAlert,
+        dismissOnClickOutside = dismissOnClickOutside && !coveredByFull && !coveredByAlert,
+        blurBackdrop = coveredByAlert,
+        surface = surface
+    )
 }
 
 @Composable
@@ -549,6 +607,7 @@ internal fun FoldLedgerEdgeDialog(
     open: Boolean,
     dismissOnBackPress: Boolean = true,
     dismissOnClickOutside: Boolean = true,
+    blurBackdrop: Boolean = false,
     surface: @Composable () -> Unit
 ) {
     RequestDialogFocus(open)
@@ -582,7 +641,7 @@ internal fun FoldLedgerEdgeDialog(
             LocalDialogFocus provides children,
             LocalDialogDepth provides nextDepth
         ) {
-            Box(Modifier.fillMaxSize().focusBackdrop(children.active)) { surface() }
+            Box(Modifier.fillMaxSize().focusBackdrop(children.active || blurBackdrop)) { surface() }
         }
     }
 }

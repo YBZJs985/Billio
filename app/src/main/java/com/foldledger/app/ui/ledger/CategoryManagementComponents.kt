@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.ledger
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -274,8 +275,12 @@ internal fun CategoryManagementSection(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .then(if (!reduceMotion) Modifier.animateItem() else Modifier)
-                                        .clip(Workspace.ControlShape)
-                                        .background(if (isSelected) FoldLedgerColors.WarmSelectedWash else Color.Transparent)
+                                        .foldConcentricSelection(
+                                            selected = isSelected,
+                                            shape = Workspace.ControlShape,
+                                            idle = Color.Transparent,
+                                            compact = true
+                                        )
                                         .clickable(rowSource, indication = null, role = Role.Tab) {
                                             selectedDualPrimaryId = cat.id
                                         }

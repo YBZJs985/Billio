@@ -1017,7 +1017,7 @@ internal fun RedesignNavigationItem(
             .heightIn(min = 48.dp)
             .clip(FoldLedgerWorkspaceTokens.ControlShape)
             .foldInteractionLayer(source)
-            .then(if (selected && !movingIndicator) Modifier.glassSelection(compact = true) else Modifier)
+            .then(if (selected && !movingIndicator) Modifier.glassSelection(compact = true, shape = FoldLedgerWorkspaceTokens.ControlShape) else Modifier)
             .selectable(selected, source, indication = null, role = Role.Tab, onClick = onClick)
             .testTag("redesign_nav_item_$index")
             .then(feedback)
@@ -1085,7 +1085,7 @@ fun RedesignBottomNavBar(
                     androidx.compose.animation.core.snap() else FoldLedgerMotion.dockSpring(), label = "dock selection")
                 Row(
                     modifier = Modifier.weight(1f).padding(vertical = 4.dp).selectableGroup()
-                        .glassSelection(tabs.size, index, position),
+                        .glassSelection(tabs.size, index, position, shape = FoldLedgerWorkspaceTokens.PillShape),
                     horizontalArrangement = Arrangement.Start,
                     verticalAlignment = Alignment.CenterVertically
                 ) {

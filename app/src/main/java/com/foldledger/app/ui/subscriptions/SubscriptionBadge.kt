@@ -3,6 +3,7 @@ package com.foldledger.app.ui.subscriptions
 import com.foldledger.app.ui.components.previewPress
 import com.foldledger.app.ui.components.neutralControl
 import com.foldledger.app.ui.components.liquidPreview
+import com.foldledger.app.ui.components.foldConcentricSelection
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -221,11 +222,7 @@ internal fun SubscriptionFilterChip(
         onInsetSurface -> FoldLedgerColors.SheetSurface
         else -> FoldLedgerColors.SoftRecessedBg
     }
-    val fg = when {
-        !selected -> FoldLedgerColors.InkSecondary
-        asTab -> FoldLedgerColors.InkPrimary
-        else -> SubscriptionStatusTokens.dueTodayInk
-    }
+    val fg = if (selected) FoldLedgerColors.InkPrimary else FoldLedgerColors.InkSecondary
     val borderColor = when {
         asTab -> null
         selected -> FoldLedgerColors.AccentYellowPressed.copy(alpha = 0.55f)
@@ -238,16 +235,16 @@ internal fun SubscriptionFilterChip(
             .then(if (asTab) Modifier.selectable(selected, source, indication = null, role = Role.Tab, onClick = onClick)
                 .padding(vertical = 7.dp) else Modifier)
             .previewPress(source)
-            .then(if (liquidPreview) Modifier.neutralControl(CircleShape, selected)
-                else Modifier.selectionMark(asTab && selected).clip(CircleShape).background(bg))
-            .then(
-                if (!liquidPreview && borderColor != null) {
-                    Modifier.border(
+            .then(when {
+                liquidPreview -> Modifier.neutralControl(CircleShape, selected, compact = true)
+                selected && !asTab -> Modifier.foldConcentricSelection(selected = true, shape = CircleShape, compact = true)
+                else -> Modifier.selectionMark(asTab && selected).clip(CircleShape).background(bg).then(
+                    if (borderColor != null) Modifier.border(
                         BorderStroke(FoldLedgerWorkspaceTokens.BorderHairline, borderColor),
                         CircleShape
-                    )
-                } else Modifier
-            )
+                    ) else Modifier
+                )
+            })
             .foldInteractionLayer(source)
             .then(if (asTab) Modifier else Modifier.clickable(source, indication = null, role = Role.Tab, onClick = onClick))
             .padding(

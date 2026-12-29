@@ -70,6 +70,7 @@ import com.foldledger.app.ui.components.FoldLedgerSecondaryButton
 import com.foldledger.app.ui.components.FoldLedgerTextAction
 import com.foldledger.app.ui.components.LocalMotionPlayback
 import com.foldledger.app.ui.components.LocalReduceMotion
+import com.foldledger.app.ui.components.foldConcentricSelection
 import com.foldledger.app.ui.components.foldInteractionLayer
 import com.foldledger.app.ui.components.foldLedgerCard
 import com.foldledger.app.ui.components.liquidPreview
@@ -372,16 +373,11 @@ internal fun SubscriptionRhythmCard(
                     Column(
                         modifier = Modifier
                             .width(cellWidth)
-                            .clip(FoldLedgerWorkspaceTokens.ControlShape)
-                            .background(if (isSelected) FoldLedgerColors.WarmSelectedWash else FoldLedgerColors.SheetSurface)
-                            .then(
-                                if (isSelected) {
-                                    Modifier.border(
-                                        FoldLedgerWorkspaceTokens.DividerThickness,
-                                        FoldLedgerColors.WarmSelectedBorder,
-                                        FoldLedgerWorkspaceTokens.ControlShape
-                                    )
-                                } else Modifier
+                            .foldConcentricSelection(
+                                selected = isSelected,
+                                shape = FoldLedgerWorkspaceTokens.ControlShape,
+                                idle = FoldLedgerColors.SheetSurface,
+                                compact = true
                             )
                             .foldInteractionLayer(src)
                             .clickable(src, indication = null, role = Role.Button) { selectedDayEpoch = d.toEpochDay() }

@@ -366,7 +366,7 @@ fun FoldLedgerSegmentedPill(
                 .offset(x = thumbOffset)
                 .width(segmentWidth)
                 .fillMaxHeight()
-                .glassSelection()
+                .glassSelection(shape = FoldLedgerWorkspaceTokens.PillShape)
         )
 
         Row(modifier = Modifier.fillMaxSize().selectableGroup()) {

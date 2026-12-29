@@ -202,6 +202,12 @@ object FoldLedgerWorkspaceTokens {
 
     // V50 快记二级层级轻容器、选中描边与紧凑备注胶囊几何 Token
     val SelectedBorderWidth = 1.25.dp
+    val SelectionInset = 3.dp
+    val SelectionCompactInset = 2.dp
+    private val CategoryLensInnerRadius = 11.dp
+    val CategoryLensInnerShape = RoundedCornerShape(CategoryLensInnerRadius)
+    private val RunwaySwitchInnerRadius = 10.dp
+    val RunwaySwitchInnerShape = RoundedCornerShape(RunwaySwitchInnerRadius)
     private val SubStripRadius = 14.dp
     val SubStripShape = RoundedCornerShape(SubStripRadius)
     val NoteChipMinHeight = 28.dp
@@ -397,8 +403,13 @@ internal object GlassPalette {
     val controlShadow get() = if (dark) Color.Black.copy(alpha = .30f) else Color(0xFF544735).copy(alpha = .155f)
     val penumbra get() = if (dark) Color.Black.copy(alpha = .10f) else Color(0xFF544735).copy(alpha = .046f)
     val highlight get() = light.copy(alpha = if (dark) .16f else .68f)
-    val selectionRim = Color.White.copy(alpha = .84f)
+    val selectionFrame get() = if (dark) Color(0xFF4A5162) else light
+    val selectionRimLight get() = if (dark) light.copy(alpha = .24f) else Color(0xFFE7E4DC)
+    val selectionFill get() = if (dark) accent.copy(alpha = .26f).compositeOver(Color(0xFF1F222A)) else accent.copy(alpha = .88f)
     val panel get() = if (dark) Color(0xFF212226) else light
+    val modalSurface get() = if (dark) Color(0xFF1A1D24) else Color(0xFFF6F6F3)
+    val modalScrim get() = if (dark) Color(0x88000000) else Color(0x3D11141C)
+    val modalAlertScrim get() = if (dark) Color(0x99000000) else Color(0x4C11141C)
     val chip get() = if (dark) Color(0xFF313135) else Color(0xFFF5F4F0)
     val hairline get() = if (dark) light.copy(alpha = .12f) else Color(0xFFE9E6DF)
     val switchTrack get() = if (dark) Color(0xFF5B5955) else Color(0xFFE4E1DA)
@@ -418,4 +429,25 @@ internal object SupportTokens {
     const val fadeDelay = 40
     const val fade = 250
     const val exit = 120
+}
+
+
+internal object BloubAvatarTokens {
+    val bodyLight = Color(0xFFFFD21E)
+    val bodyDark = Color(0xFFF5C518)
+    val eyesInk = Color(0xFF15171A)
+    val stickerPaperLight = Color(0xFFFFFFFF)
+    val stickerPaperDark = Color(0xFFEBECEF)
+    val stickerRimLight = Color(0x1A15171A)
+    val stickerRimDark = Color(0x38000000)
+    val stickerFoldShadow = Color(0x2B15171A)
+    val stickerHighlight = Color(0x52FFFFFF)
+    val chatAvatarSize = 48.dp
+    val welcomeAvatarSize = 104.dp
+    val welcomeAvatarImeSize = 68.dp
+    val welcomeAvatarSplitImeSize = 52.dp
+    val actionIconSize = 26.dp
+    fun body(isDark: Boolean): Color = if (isDark) bodyDark else bodyLight
+    fun paper(isDark: Boolean): Color = if (isDark) stickerPaperDark else stickerPaperLight
+    fun rim(isDark: Boolean): Color = if (isDark) stickerRimDark else stickerRimLight
 }

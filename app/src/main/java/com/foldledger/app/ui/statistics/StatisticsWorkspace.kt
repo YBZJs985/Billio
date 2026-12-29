@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.statistics
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
@@ -960,11 +961,10 @@ private fun StatisticsDetailAndDrillSection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (selected) RedesignTokens.AccentYellowSoft else RedesignTokens.SoftRecessedBg)
-                    .then(
-                        if (selected) Modifier.border(1.2.dp, RedesignTokens.AccentYellow, RoundedCornerShape(14.dp))
-                        else Modifier
+                    .foldConcentricSelection(
+                        selected = selected,
+                        shape = FoldLedgerWorkspaceTokens.InsetShape,
+                        idle = RedesignTokens.SoftRecessedBg
                     )
                     .clickable { onSelectDrillPrimary(item.primaryCategoryId.takeUnless { selected }) }
                     .padding(horizontal = 12.dp, vertical = 10.dp),

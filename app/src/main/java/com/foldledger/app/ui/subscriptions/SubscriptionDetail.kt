@@ -465,10 +465,23 @@ internal fun SubscriptionDetail(
     }
 
     FoldLedgerRetainedOverlay(if (open && action == "renew") Unit else null) { _, renewOpen ->
-        SubscriptionRenewalSheet(row, today, categories, model, busy, issue, open = renewOpen) {
-            action = ""
-            model.clearError()
+        val closeRenew = {
+            if (!busy) {
+                action = ""
+                model.clearError()
+            }
         }
+        SubscriptionRenewalSheet(
+            row = row,
+            today = today,
+            categories = categories,
+            model = model,
+            busy = busy,
+            issue = issue,
+            open = renewOpen,
+            onBack = closeRenew,
+            dismiss = closeRenew
+        )
     }
 
     FoldLedgerRetainedOverlay(if (open && (action == "delete" || action == "skip")) action else null) { mode, dialogOpen ->

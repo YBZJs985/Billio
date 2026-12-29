@@ -3,6 +3,7 @@ package com.foldledger.app.ui.subscriptions
 import com.foldledger.app.ui.components.previewPress
 import com.foldledger.app.ui.components.neutralControl
 import com.foldledger.app.ui.components.liquidPreview
+import com.foldledger.app.ui.components.foldConcentricSelection
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -273,7 +274,7 @@ private fun CustomBrandEntryRow(
             .fillMaxWidth()
             .previewPress(source)
             .then(if (liquidPreview) Modifier.neutralControl(shape, selected)
-                else Modifier.clip(shape).background(if (selected) FoldLedgerColors.WarmSelectedWash else FoldLedgerColors.WarmSoftSurface))
+                else Modifier.foldConcentricSelection(selected, shape, idle = FoldLedgerColors.PillSurface))
             .foldInteractionLayer(source)
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .testTag("subscription_custom_entry")
@@ -285,7 +286,7 @@ private fun CustomBrandEntryRow(
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .background(FoldLedgerColors.AccentYellow),
+                .background(if (selected) FoldLedgerColors.PillSurface else FoldLedgerColors.AccentYellow),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -403,7 +404,7 @@ private fun BrandTile(
             .heightIn(min = 96.dp)
             .previewPress(source)
             .then(if (liquidPreview) Modifier.neutralControl(shape, selected)
-                else Modifier.clip(shape).background(if (selected) FoldLedgerColors.WarmSelectedWash else FoldLedgerColors.WarmSoftSurface))
+                else Modifier.foldConcentricSelection(selected, shape, idle = FoldLedgerColors.PillSurface))
             .foldInteractionLayer(source)
             .clickable(source, indication = null, role = Role.Button, onClick = onPick)
             .testTag("brand_tile_${tpl.id}")
@@ -424,7 +425,12 @@ private fun BrandTile(
                 Icon(
                     imageVector = Icons.Rounded.Star,
                     contentDescription = null,
-                    tint = if (pinned) FoldLedgerColors.AccentYellowPressed else FoldLedgerColors.InkMuted.copy(alpha = 0.45f),
+                    tint = when {
+                        pinned && selected -> FoldLedgerColors.TintGoldInk
+                        pinned -> FoldLedgerColors.AccentYellowPressed
+                        selected -> FoldLedgerColors.InkSecondary.copy(alpha = 0.55f)
+                        else -> FoldLedgerColors.InkMuted.copy(alpha = 0.45f)
+                    },
                     modifier = Modifier.size(14.dp)
                 )
             }

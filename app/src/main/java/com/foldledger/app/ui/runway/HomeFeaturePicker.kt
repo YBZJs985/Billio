@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.runway
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -208,8 +209,12 @@ private fun PinGlyphIndicator(active: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .size(28.dp)
-            .clip(FoldLedgerWorkspaceTokens.ControlShape)
-            .background(if (active) FoldLedgerColors.WarmSelectedWash else FoldLedgerColors.SheetSurface),
+            .foldConcentricSelection(
+                selected = active,
+                shape = FoldLedgerWorkspaceTokens.ControlShape,
+                idle = FoldLedgerColors.SheetSurface,
+                compact = true
+            ),
         contentAlignment = Alignment.Center
     ) {
         DrawPinIcon(ink = ink, filled = active)
@@ -223,8 +228,12 @@ internal fun PinActionButton(title: String, pinned: Boolean, onClick: () -> Unit
     Box(
         Modifier
             .size(44.dp)
-            .clip(FoldLedgerWorkspaceTokens.ControlShape)
-            .background(if (pinned) FoldLedgerColors.WarmSelectedWash else FoldLedgerColors.SheetSurface)
+            .foldConcentricSelection(
+                selected = pinned,
+                shape = FoldLedgerWorkspaceTokens.ControlShape,
+                idle = FoldLedgerColors.SheetSurface,
+                compact = true
+            )
             .foldInteractionLayer(interaction)
             .clickable(interaction, null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },

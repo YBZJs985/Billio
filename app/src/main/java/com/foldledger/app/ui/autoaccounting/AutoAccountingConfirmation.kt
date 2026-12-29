@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.autoaccounting
+import com.foldledger.app.ui.components.foldChoiceSurface
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -751,14 +752,12 @@ private fun PrimaryCategoryTile(
         modifier = modifier
             .semantics { contentDescription = category.name }
             .foldTactilePress(interaction)
-            .then(if (liquidPreview) Modifier.neutralControl(FoldLedgerWorkspaceTokens.ControlShape, selected)
-                else Modifier.clip(FoldLedgerWorkspaceTokens.ControlShape)
-                .background(if (selected) androidx.compose.ui.graphics.lerp(RedesignTokens.SheetSurface, FoldLedgerColors.AccentYellow, .16f) else FoldLedgerColors.SheetSurface)
-                .border(
-                    width = if (selected) FoldLedgerWorkspaceTokens.SelectedBorderWidth else FoldLedgerWorkspaceTokens.DividerThickness,
-                    color = if (selected) FoldLedgerColors.AccentYellow else FoldLedgerColors.WarmLine,
-                    shape = FoldLedgerWorkspaceTokens.ControlShape
-                ))
+            .foldChoiceSurface(
+                selected = selected,
+                shape = FoldLedgerWorkspaceTokens.ControlShape,
+                idle = FoldLedgerColors.SheetSurface,
+                compact = true
+            )
             .foldInteractionLayer(interaction, outline = FoldLedgerWorkspaceTokens.ControlShape)
             .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
             .padding(vertical = 7.dp, horizontal = 4.dp),

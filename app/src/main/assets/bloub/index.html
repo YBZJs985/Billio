@@ -1,0 +1,967 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+html,body{margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;background:transparent;-webkit-tap-highlight-color:transparent;user-select:none;touch-action:none}
+body{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+canvas{display:block;background:transparent}
+</style>
+</head>
+<body>
+<canvas id="bloub-canvas" aria-hidden="true"></canvas>
+<script>/* Bloub v3.0.0 | MIT License | Copyright (c) 2026 Jérémy Perret, MeowSora */
+(()=>{var Xr=Object.defineProperty;var nt=(t,e,o)=>()=>{if(o)throw o[0];try{return t&&(e=t(t=0)),e}catch(n){throw o=[n],n}};var Te=(t,e)=>{for(var o in e)Xr(t,o,{get:e[o],enumerable:!0})};var Ht,Ut,_t,K,X,et,mt,U=nt(()=>{Ht=[.74,.68],Ut=2,_t=.3,K=Math.PI*2,X=512,et=80,mt=1.5});function at(t,e=0,o=1){return Math.min(Math.max(t,e),o)}function T(t,e,o){return t+(e-t)*o}function So(t,e,o){return 1/(1+(t/e)**o)}function _o(t,e=1){return(t%e+e)%e}function wt(t,e,o){return at((t-e)/(o-e))}function G(t,e,o){let n=wt(t,e,o),r=Math.min(n,1-n),i=r**3*(10+r*(6*r-15));return n<=.5?i:1-i}function lt(t,e,o,n,r){return G(t,e,o)*(1-G(t,n,r))}function j(t){return t*Math.PI/180}var z=nt(()=>{});function Wn(t,e,o,n){let r=t.createShader(o);if(!r)throw new Error("Unable to allocate a shader");try{if(t.shaderSource(r,n),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS))throw new Error(t.getShaderInfoLog(r)??"Shader compilation failed");t.attachShader(e,r)}finally{t.deleteShader(r)}}function Es(t,e,o){let n=t.createProgram();if(!n)throw new Error("Unable to allocate a shader program");try{if(Wn(t,n,t.VERTEX_SHADER,e),Wn(t,n,t.FRAGMENT_SHADER,o),t.linkProgram(n),!t.getProgramParameter(n,t.LINK_STATUS))throw new Error(t.getProgramInfoLog(n)??"Shader linking failed")}catch(r){throw t.deleteProgram(n),r}return n}function At(t,e,o){let n=Es(t,e,o),r=new Map;function i(u){let l=r.get(u);return l===void 0&&(l=t.getUniformLocation(n,u),r.set(u,l)),l}function c(u,...l){let s=i(u),[f=0,p=0,d=0,h=0]=l;switch(l.length){case 1:t.uniform1f(s,f);break;case 2:t.uniform2f(s,f,p);break;case 3:t.uniform3f(s,f,p,d);break;default:t.uniform4f(s,f,p,d,h)}}function a(u,l,s){let f=i(`${u}[0]`);s===2?t.uniform2fv(f,l):t.uniform4fv(f,l)}return{use:()=>t.useProgram(n),set:c,setInt:(u,l)=>t.uniform1i(i(u),l),setArray:a,dispose:()=>t.deleteProgram(n)}}var me=nt(()=>{});var gt,Ce=nt(()=>{gt=`#version 300 es
+
+uniform vec4 model, view;
+uniform vec4 bounds;
+out vec2 p;
+
+vec4 project(vec2 p) {
+  vec2 world = mat2(model.xy, model.zw) * p + view.xy;
+
+  return vec4(world * view.zw, 0.0, 1.0);
+}
+
+void main() {
+  vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+  p = bounds.xy + corner * bounds.zw;
+  gl_Position = project(p);
+}
+`});var $n={};Te($n,{createMatrix:()=>xs,createPlush:()=>gs});function gs(){throw new Error("plush_disabled")}function xs(){throw new Error("matrix_disabled")}var Qn=nt(()=>{});function Jn(t,e,o,n,r,i){let{transform:c,body:a}=o,u={...c,scaleX:c.scaleX*i,scaleY:c.scaleY*i},l=r/Math.min(u.scaleX,u.scaleY),s=Math.max(...a.radii)+Ts+mt*l;return t.place(e,u,r),e.set("bounds",0,0,s,s),e.setArray("radii",a.radii,4),e.set("uColor",...n),e.set("uPixel",l),{pose:u,localPixel:l}}var Ts,tr=nt(()=>{U();Ts=.28});var er,or=nt(()=>{U();er=`#version 300 es
+precision highp float;
+precision highp int;
+
+const int SAMPLE_COUNT = ${X};
+const float TAU = ${K};
+const float STEP = TAU / float(SAMPLE_COUNT);
+const vec2 TURN = vec2(cos(STEP), sin(STEP));
+const float ANGLE_EPSILON = 1e-8;
+const float MIN_EDGE_SQUARED = 1e-12;
+const float BAND = .51;
+const int SPAN = 13;
+const float AA_WIDTH = .69;
+
+in vec2 p;
+uniform vec4 radii[SAMPLE_COUNT / 4];
+uniform vec3 uColor;
+uniform float uPixel;
+out vec4 result;
+
+float coverage(float distance) {
+  float w = AA_WIDTH * uPixel;
+  return 1. - smoothstep(-w, w, distance);
+}
+
+float sampleAt(int i) {
+  int wrapped = i & (SAMPLE_COUNT - 1);
+  return radii[wrapped >> 2][wrapped & 3];
+}
+
+float edgeDistance(vec2 q) {
+  float index = atan(q.y, q.x + ANGLE_EPSILON) / STEP;
+  int mid = int(floor(index));
+  float r = length(q);
+  float delta = r - mix(sampleAt(mid), sampleAt(mid + 1), fract(index));
+  if (abs(delta) > BAND) return delta;
+
+  int start = mid - SPAN;
+  float phase = (float(start) - index) * STEP;
+  vec2 axis = vec2(cos(phase), sin(phase));
+  vec2 a = axis * sampleAt(start) - vec2(r, 0.);
+  float nearest = delta * delta;
+  for (int k = 1; k <= 2 * SPAN + 1; ++k) {
+    axis = mat2(TURN, vec2(-TURN.y, TURN.x)) * axis;
+    vec2 b = axis * sampleAt(start + k) - vec2(r, 0.);
+    vec2 stepVector = b - a;
+    float t = clamp(-dot(a, stepVector) / max(dot(stepVector, stepVector), MIN_EDGE_SQUARED), 0., 1.);
+    vec2 offset = a + stepVector * t;
+    nearest = min(nearest, dot(offset, offset));
+    a = b;
+  }
+  return sign(delta) * sqrt(nearest);
+}
+`});var nr,rr=nt(()=>{U();or();nr=er+`
+const vec3 PINK = vec3(1., .53, .77);
+const vec3 LILAC = vec3(.78, .68, 1.);
+const vec3 SKY = vec3(.53, .84, 1.);
+const vec3 MINT = vec3(.51, 1., .87);
+const vec3 HONEY = vec3(1., .90, .63);
+const vec3 ROSE = vec3(1., .62, .75);
+const vec2 LILAC_RANGE = vec2(.015, .32);
+const vec2 SKY_RANGE = vec2(.23, .51);
+const vec2 MINT_RANGE = vec2(.43, .69);
+const vec2 HONEY_RANGE = vec2(.615, .86);
+const vec2 ROSE_RANGE = vec2(.78, 1.);
+const vec3 PAPER = vec3(1., .997, 1.);
+const vec3 PAPER_EDGE = vec3(.785, .765, .863);
+const vec3 SHADOW = vec3(.11, .063, .235);
+const vec3 PEARL = vec3(.81, .78, 1.);
+const vec2 SPECTRUM = vec2(.39, .29);
+const vec2 SHINE = vec2(.92, .39);
+const float DRIFT = .095;
+const float TILT = .43;
+const float GLINT_SPEED = 1.08;
+const float GLINT_RANGE = .54;
+const float GLINT_CENTER = -.42;
+const float GLINT_TILT = 1.35;
+const float GLOSS = .49;
+const vec3 MAIN_GLINT = vec3(0., .037, .81);
+const vec3 MAIN_GLOW = vec3(-.147, .101, .64);
+const vec3 SECOND_GLINT = vec3(.54, .019, .38);
+const vec3 SECOND_GLOW = vec3(.66, .17, .47);
+const vec3 HUE_AXIS = vec3(.57735027);
+const float HUE_SWEEP = 1.12;
+const vec2 DYE_RANGE = vec2(.595, .812);
+const vec3 SILVER = vec3(.69, .72, .79);
+const float SILVER_TINT = .32;
+const vec2 SILVER_MIDTONES = vec2(.46, .59);
+const float SILVER_CHROMA = .035;
+const float SILVER_CONTRAST = .54;
+const float SILVER_LIFT_LIMIT = .05;
+const float SHADOW_FADE = .12;
+const float OPAL_MIX = .074;
+const float PEARL_LIGHT = .062;
+const float FULL_CHROMA = .16;
+const float INK_FADE = .32;
+const float INK_HIGHLIGHT = .14;
+const float INK_WEIGHT = .027;
+const float MIN_INK_PX = .64;
+const float EDGE_WIDTH = .018;
+const float EDGE_SHINE = .5;
+const float DOT_PITCH = .05;
+const float DOT_SIZE = .28;
+const float DOT_INK = .19;
+const vec2 DOT_SLOPE = vec2(.31, .95);
+const vec2 PRINT_RANGE = vec2(.09, .79);
+const vec2 DOT_FADE = vec2(.19, .5);
+const int STAR_COUNT = 3;
+const int MAX_PATH_POINTS = ${et};
+const float STAR_GAP = .015;
+const float MIN_GAP_PX = .75;
+const float STAR_STROKE = .011;
+const float STAR_STRETCH = 1.18;
+const float STAR_CURVE = 1.35;
+const float STAR_PULSE = .075;
+const float STAR_SPEED = 2.15;
+const vec2 STAR_FADE = vec2(1.5, 4.);
+const vec2 CAST_OFFSET = vec2(.008, .045);
+const float CAST_SPREAD = .095;
+const float CAST_DEPTH = .23;
+const float CONTACT_DEPTH = .28;
+const float CONTACT_SPREAD = .034;
+const float PAPER_LIP = .014;
+const float PAPER_BEVEL = .012;
+const float FOLD_SHADOW = .46;
+const float FOLD_SPREAD = .106;
+const float FOLD_SOFTNESS = .06;
+const float FOLD_TINT = .19;
+const float FOLD_RANGE = .36;
+const float FOLD_BRIGHT = .089;
+const float FOLD_DARK = .032;
+const float FOLD_RIM = .009;
+const float BACK_LIGHT = .32;
+const float CREASE_SHADE = .28;
+const float EDGE_TINT = .66;
+const float EDGE_GLINT = .68;
+uniform vec3 uInk;
+uniform vec4 uStars[STAR_COUNT];
+uniform vec4 uPaths[MAX_PATH_POINTS];
+uniform vec3 uEyes[2];
+uniform vec2 uCounts;
+uniform vec4 uFold;
+uniform vec2 uLight;
+
+float bell(float x, float width) {
+  float t = x / width;
+  return exp(-t * t);
+}
+
+vec3 iridescence(float t) {
+  vec3 color = mix(PINK, LILAC, smoothstep(LILAC_RANGE.x, LILAC_RANGE.y, t));
+  color = mix(color, SKY, smoothstep(SKY_RANGE.x, SKY_RANGE.y, t));
+  color = mix(color, MINT, smoothstep(MINT_RANGE.x, MINT_RANGE.y, t));
+  color = mix(color, HONEY, smoothstep(HONEY_RANGE.x, HONEY_RANGE.y, t));
+  color = mix(color, ROSE, smoothstep(ROSE_RANGE.x, ROSE_RANGE.y, t));
+  float high = max(uColor.r, max(uColor.g, uColor.b));
+  float low = min(uColor.r, min(uColor.g, uColor.b));
+  float spread = high - low;
+  float value = (high + low) * .5;
+  float silver = smoothstep(0., INK_FADE, min(value, 1. - value));
+  vec3 ink = mix(color, PAPER, value * INK_HIGHLIGHT);
+  float middle = (SILVER_MIDTONES.x + SILVER_MIDTONES.y) * .5;
+  float anchor = clamp(value, SILVER_MIDTONES.x, SILVER_MIDTONES.y);
+  float pivot = mix(anchor, middle, smoothstep(0., SILVER_CHROMA, spread));
+  float tone = min((value - pivot) * SILVER_CONTRAST, SILVER_LIFT_LIMIT);
+  float weight = tone < 0. ? smoothstep(0., SHADOW_FADE, value) : silver;
+  vec3 metal = mix(ink, mix(SILVER, color, SILVER_TINT), silver) + tone * weight;
+  float phase = (t - .5) * HUE_SWEEP;
+  vec3 neutral = HUE_AXIS * dot(HUE_AXIS, uColor);
+  vec3 pigment = neutral + (uColor - neutral) * cos(phase) + cross(HUE_AXIS, uColor) * sin(phase);
+  float intensity = mix(DYE_RANGE.x, DYE_RANGE.y, spread);
+  vec3 dye = mix(PAPER, clamp(pigment, 0., 1.), intensity + PEARL_LIGHT * cos(TAU * t));
+  return mix(metal, mix(dye, color, OPAL_MIX), smoothstep(0., FULL_CHROMA, spread));
+}
+
+float halftone() {
+  float footprint = uPixel / DOT_PITCH;
+  float amount = smoothstep(PRINT_RANGE.x, PRINT_RANGE.y, dot(DOT_SLOPE, p));
+  vec2 uv = p / DOT_PITCH;
+  uv.x += .5 * mod(floor(uv.y), 2.);
+  float d = length(fract(uv) - .5);
+  float width = footprint * AA_WIDTH;
+  float dots = 1. - smoothstep(-width, width, d - DOT_SIZE * amount);
+  return dots * amount * (1. - smoothstep(DOT_FADE.x, DOT_FADE.y, footprint));
+}
+
+float band(float phase, vec3 profile) {
+  return profile.z * bell(phase - profile.x, profile.y);
+}
+
+vec3 foil(float edge) {
+  float shift = sin(uLight.x * GLINT_SPEED);
+  float hue = dot(p, SPECTRUM) + .5 - DRIFT * shift - TILT * uLight.y;
+  vec3 color = iridescence(hue);
+  color = mix(color, uInk, DOT_INK * halftone());
+  float shine = dot(p, SHINE) - GLINT_CENTER - GLINT_RANGE * shift - GLINT_TILT * uLight.y;
+  float ribbon = band(shine, MAIN_GLINT) + band(shine, MAIN_GLOW);
+  ribbon += band(shine, SECOND_GLINT) + band(shine, SECOND_GLOW);
+  float sheen = GLOSS * ribbon + EDGE_SHINE * bell(edge + EDGE_WIDTH, EDGE_WIDTH);
+  return mix(color, PAPER, sheen);
+}
+
+vec2 eyePoint(int side, int index) {
+  vec4 pair = uPaths[index];
+  return side == 0 ? pair.xy : pair.zw;
+}
+
+float printMask() {
+  float gap = max(STAR_GAP, MIN_GAP_PX * uPixel);
+  float reach = gap + AA_WIDTH * uPixel;
+  float nearest = reach * reach;
+  for (int side = 0; side < 2; ++side) {
+    int n = int(uCounts[side]);
+    vec3 eye = uEyes[side];
+    if (n == 0 || length(p - eye.xy) > eye.z + reach) continue;
+    vec2 a = eyePoint(side, n - 1);
+    for (int i = 0; i < n; ++i) {
+      vec2 b = eyePoint(side, i);
+      vec2 edge = b - a;
+      float t = clamp(dot(p - a, edge) / max(dot(edge, edge), MIN_EDGE_SQUARED), 0., 1.);
+      vec2 offset = p - a - edge * t;
+      nearest = min(nearest, dot(offset, offset));
+      a = b;
+    }
+  }
+  return 1. - coverage(sqrt(nearest) - gap);
+}
+
+vec3 printStars(vec3 color) {
+  for (int i = 0; i < STAR_COUNT; ++i) {
+    vec4 star = uStars[i];
+    float pulse = 1. + STAR_PULSE * sin(STAR_SPEED * uLight.x + star.w);
+    float r = star.z * pulse;
+    vec2 q = abs(p - star.xy) / vec2(1., STAR_STRETCH);
+    float c = r * STAR_CURVE;
+    vec2 tip = vec2(max(q.x, q.y) - r, min(q.x, q.y));
+    float d = tip.x * c > tip.y * (c - r)
+      ? length(tip)
+      : length(vec2(c - r, c)) - length(q - c);
+    float stroke = coverage(d - STAR_STROKE);
+    float fade = smoothstep(STAR_FADE.x, STAR_FADE.y, r / uPixel);
+    if (stroke > 0. && fade > 0.) {
+      vec3 print = mix(mix(color, uInk, stroke), PAPER, coverage(d));
+      color = mix(color, print, fade * printMask());
+    }
+  }
+  return color;
+}
+
+vec3 corner(vec3 color, float crease, float paper) {
+  if (crease < -FOLD_RANGE || crease > uPixel) return color;
+  vec2 reflected = p - 2. * crease * uFold.xy;
+  float edge = edgeDistance(reflected) - paper;
+  float shadow = 1. - smoothstep(-FOLD_SOFTNESS, FOLD_SPREAD, edge);
+  color = mix(color, SHADOW, FOLD_SHADOW * shadow);
+  vec3 back = mix(PEARL, clamp(uColor + BACK_LIGHT, 0., 1.), FOLD_TINT);
+  float light = smoothstep(0., FOLD_BRIGHT, -crease);
+  back = mix(back, PAPER, light);
+  back = mix(back, SHADOW, CREASE_SHADE * bell(crease, FOLD_DARK));
+  back = mix(back, PEARL, EDGE_TINT * bell(edge + FOLD_DARK, FOLD_DARK));
+  back = mix(back, PAPER, EDGE_GLINT * bell(edge, FOLD_RIM));
+  return mix(color, back, coverage(edge));
+}
+
+void main() {
+  float edge = edgeDistance(p);
+  float paper = uFold.w;
+  float crease = dot(p, uFold.xy) - uFold.z;
+  float cut = max(edge - paper, crease);
+  float shadow = 0.;
+  if (cut > -uPixel && cut < CAST_SPREAD + length(CAST_OFFSET)) {
+    float castEdge = max(edgeDistance(p - CAST_OFFSET) - paper, crease - dot(CAST_OFFSET, uFold.xy));
+    shadow = CAST_DEPTH * (1. - smoothstep(-CAST_SPREAD, CAST_SPREAD, castEdge));
+    shadow += CONTACT_DEPTH * (1. - smoothstep(0., CONTACT_SPREAD, cut));
+  }
+  float ink = max(INK_WEIGHT, min(paper * .5, uPixel * MIN_INK_PX));
+  vec3 stock = mix(PAPER_EDGE, PAPER, smoothstep(0., PAPER_BEVEL, paper - edge));
+  vec3 printColor = mix(uInk, printStars(foil(edge)), coverage(edge));
+  vec3 color = mix(stock, printColor, coverage(edge - ink));
+  color = corner(color, crease, paper);
+  float lip = cut - PAPER_LIP * smoothstep(0., 1., p.y);
+  float alpha = coverage(lip);
+  color = mix(PAPER_EDGE, color, coverage(cut));
+  float shade = (1. - alpha) * shadow;
+  result = vec4(color * alpha + SHADOW * shade, alpha + shade);
+}
+`});var ur={};Te(ur,{createSticker:()=>Rs});function Ns(t,e){let{radii:o}=t.body,n=0,r=0;for(let u=0;u<X;u++)n=Math.max(n,o[u]*bs[u]);for(let u of t.eyes)for(let l of u.points)r=Math.max(r,l.x*cr+l.y*ar);let i=n+sr,c=_s+Is*Math.sin(e*Ls+t.transform.roll),a=Math.max(i-c,(i+r+ws)/2);return[cr,ar,a,sr]}function Rs(t,e){let o=At(t,gt,nr),n=new Float32Array(lr.length*4),r=new Float32Array(et*4);function i(a){var u,l;if(o.set("uCounts",((u=a[0])==null?void 0:u.points.length)??0,((l=a[1])==null?void 0:l.points.length)??0),!!a.length){for(let[s,f]of a.entries()){let p=0;for(let d=0;d<f.points.length;d++){let{x:h,y:C}=f.points[d],E=4*d+2*s;r[E]=h,r[E+1]=C,p=Math.max(p,(h-f.x)**2+(C-f.y)**2)}o.set(`uEyes[${s}]`,f.x,f.y,Math.sqrt(p))}o.setArray("uPaths",r,4)}}function c(a,u,l,s){let{pose:f,localPixel:p}=Jn(e,o,a,u.body,l,Ss),{clock:d}=s;o.set("uInk",...ir),o.set("uFold",...Ns(a,d)),o.set("uLight",d,f.roll),i(a.eyes);for(let[h,[C,E,g,m]]of lr.entries()){let w=j(C),_=E*a.body.radii[Math.round(w/K*X)],L=Math.cos(w)*_,M=Math.sin(w)*_;n.set([L,M,g,m],h*4)}if(o.setArray("uStars",n,4),t.drawArrays(t.TRIANGLE_STRIP,0,4),a.eyes.length){e.place(e.path,f,l);for(let h of a.eyes)e.drawPath(h.points,ir,mt*p)}}return{drawBody:c,dispose:o.dispose}}var Ss,ir,sr,_s,ws,io,cr,ar,bs,Is,Ls,lr,fr=nt(()=>{U();z();me();Ce();tr();rr();Ss=.923,ir=[.102,.073,.195],sr=.103,_s=.185,ws=.09,io=j(35),cr=Math.cos(io),ar=Math.sin(io),bs=Float32Array.from({length:X},(t,e)=>Math.cos(e*K/X-io)),Is=.012,Ls=1.6,lr=[[219,.713,.093,0],[235,.759,.041,1],[111,.7,.072,2]]});var dr={};Te(dr,{createMatrix:()=>Ms,createPlush:()=>vs});function vs(){throw new Error("plush_disabled")}function Ms(){throw new Error("matrix_disabled")}var pr=nt(()=>{});U();U();z();var Yr=80,Wr=2.2,Kr=.185,jr=.4,Zr=.24,$r=.24,Qr=.5,Jr=.25,ti=.04,ei=.38,oi=.6;function Q(t,e,o=0,n=0,r=0,i=0){return{width:t,height:e,tilt:o,bend:n,dy:r,oval:i,open:1}}function ot(t,e,o=0,n=0,r=0,i=0){return[Q(t,e,o,n,r,i),Q(t,e,-o,n,r,i)]}function rt([t,e,o],n,r){return{gaze:{yaw:t,pitch:e,roll:o},gap:n,eyes:r}}function qt(t,e,o){return{width:T(t.width,e.width,o),height:T(t.height,e.height,o),tilt:T(t.tilt,e.tilt,o),open:T(t.open,e.open,o),bend:T(t.bend??0,e.bend??0,o),oval:T(t.oval??0,e.oval??0,o),dy:T(t.dy??0,e.dy??0,o)}}function Se(t,e,o){return{yaw:T(t.yaw,e.yaw,o),pitch:T(t.pitch,e.pitch,o),roll:T(t.roll,e.roll,o)}}function wo(t,e,o){return{gaze:Se(t.gaze,e.gaze,o),gap:T(t.gap,e.gap,o),eyes:[qt(t.eyes[0],e.eyes[0],o),qt(t.eyes[1],e.eyes[1],o)]}}function _e(t,e){let o=So(e,Yr,Wr),n=o*Zr;function r(u){let{width:l,height:s,bend:f=0}=u,p=Math.min(l,s),d=p*o*$r*(1-G(p,Kr,jr)),h=1-G(l-s,0,Qr),C=1+n*h,E=l*C+d*h,g=G(l-s,0,Jr)*G(Math.abs(f),0,ti),m=s*(1+n)+d*(1-ei*g),w=Math.max(0,l-s),_=T(E,m+w,g);return{...u,width:_,height:m,bend:f*T(C,1,g)}}let i=r(t.eyes[0]),c=r(t.eyes[1]),a=i.width+c.width-t.eyes[0].width-t.eyes[1].width;return{...t,gaze:t.gaze,eyes:[i,c],gap:Math.min(Ut,t.gap+oi*a/2)}}function ni(t,e){if(!t||typeof t!="object"||Array.isArray(t))throw new TypeError(`Expected an object for ${e}`)}function J(t,e,o){ni(t,o);for(let n of Object.keys(t))if(!e.includes(n))throw new TypeError(`Unknown ${o} field "${n}"`)}function we(t,e,o){if(J(t,e,o),"name"in t&&typeof t.name!="string")throw new TypeError(`Expected a name string for ${o}`)}function it(t,e,o=-1/0,n=1/0){if(!Number.isFinite(t)||t<o||t>n)throw new RangeError(`Invalid ${e}: ${t}`);return t}function st(t){let e=new Map(t.map(n=>[n.id,n]));function o(n){return e.get(n)}return o}var ri=["width","height","tilt","open","bend","dy","oval"],ii=[{id:"natural",...rt([12,8,-4],.535,ot(.216,.453))},{id:"focus",...rt([0,-5,0],.45,ot(.245,.218,0,0,.005,.84))},{id:"curious",...rt([11,11,-7],.605,[Q(.366,.51,0,0,0,.66),Q(.195,.245,0,0,-.055,.78)])},{id:"unsure",...rt([-5,0,3],.584,[Q(.397,.142,-18,0,-.109),Q(.244,.382,0,0,.058,.25)])},{id:"smile",...rt([0,3,0],.674,ot(.478,.134,0,.108,-.072))},{id:"surprise",...rt([0,3,0],.762,ot(.422,.422,0,0,.04,1))},{id:"concern",...rt([0,-12,0],.588,ot(.42,.15,-34,-.022,.06))},{id:"firm",...rt([0,1,0],.732,ot(.422,.16,33,0,.03))},{id:"drowsy",...rt([-5,-10,5],.644,ot(.42,.144,0,-.05,.115))}],bo={center:{yaw:0,pitch:0,roll:0},up:{yaw:28.49,pitch:28.62,roll:-13},side:{yaw:-30,pitch:3,roll:4}},si=ii,be="natural",No=st(si),Io=Symbol("expression");function Bt(t){return Io in t?t[Io]:void 0}function Vt(t){let e="id"in t&&typeof t.id=="string"?No(t.id):void 0;return(e==null?void 0:e.id)??be}function Yt(t,e){return t===e||t.yaw===e.yaw&&t.pitch===e.pitch&&t.roll===e.roll}function Lo(t,e){return t===e||ri.every(o=>t[o]===e[o])}function Wt(t,e){if(t===e)return!0;let o=Bt(t),n=Bt(e);return t.gap===e.gap&&Lo(t.eyes[0],e.eyes[0])&&Lo(t.eyes[1],e.eyes[1])&&((o==null?void 0:o.preset)??Vt(t))===((n==null?void 0:n.preset)??Vt(e))&&(o==null?void 0:o.blink)===(n==null?void 0:n.blink)&&(o==null?void 0:o.amplitude)===(n==null?void 0:n.amplitude)&&(o==null?void 0:o.durationScale)===(n==null?void 0:n.durationScale)}function Xt(t){return!!t&&Number.isFinite(t.width)&&t.width>0&&Number.isFinite(t.height)&&t.height>0&&Number.isFinite(t.open)&&t.open>=0&&t.open<=1&&Number.isFinite(t.tilt)&&(t.bend===void 0||Number.isFinite(t.bend))&&(t.dy===void 0||Number.isFinite(t.dy))&&(t.oval===void 0||Number.isFinite(t.oval)&&t.oval>=0&&t.oval<=1)}function Ro(t){return!!t&&Number.isFinite(t.yaw)&&Number.isFinite(t.pitch)&&Number.isFinite(t.roll)}function ci(t,e){J(e,["yaw","pitch","roll"],"gaze");let o={...t,...e};if(!Ro(o))throw new RangeError("Expected finite gaze angles");return o}function vo(t){return typeof t=="string"?No(t):t&&Number.isFinite(t.gap)&&t.gap>0&&t.gap<=Ut&&Ro(t.gaze)&&Array.isArray(t.eyes)&&t.eyes.length===2&&Xt(t.eyes[0])&&Xt(t.eyes[1])?t:void 0}function Mo(t,e){if(e==="auto")return t;if(typeof e=="string"&&!Object.hasOwn(bo,e))throw new TypeError("Invalid view");let o=typeof e=="string"?bo[e]:ci(t.gaze,e);return{...t,gaze:o,gap:t.gap,eyes:t.eyes}}U();function Kt(t,e){let o=[];for(let n=0;n<t.length-1;n+=3){let r=t[n],i=t[n+1],c=t[n+2],a=t[n+3];for(let u=0;u<e;u++){let l=u/e,s=1-l,f=s**3,p=3*l*s**2,d=3*l**2*s,h=l**3;o.push({x:f*r.x+p*i.x+d*c.x+h*a.x,y:f*r.y+p*i.y+d*c.y+h*a.y})}}return o}function Po(t){let e=t.replace(/([MCLZ])/g," $1 ").trim().split(/[\s,]+/);if(e[0]!=="M"||e.at(-1)!=="Z")throw new Error("Expected a closed SVG path");let o=1;function n(){let u=Number(e[o++]),l=Number(e[o++]);if(!Number.isFinite(u)||!Number.isFinite(l))throw new Error("Expected an SVG coordinate pair");return{x:u,y:l}}let r=n(),i=[r];function c(u){i.push(i.at(-1),u,u)}for(;o<e.length-1;){let u=e[o++];if(u==="C")i.push(n(),n(),n());else if(u==="L")c(n());else throw new Error(`Unsupported SVG path command: ${u}`)}let a=i.at(-1);return(a.x!==r.x||a.y!==r.y)&&c(r),i}function jt(t){let e=Number(t.toFixed(12));return e===0?0:e}U();z();var ct=Array.from({length:X},(t,e)=>e/X*K);function bt(t,e){let o=_o(e/K)*t.length,n=Math.floor(o),r=t[n%t.length],i=t[(n+1)%t.length];return T(r,i,o-n)}function Ie(t,e,o){return t===e||o===0?t:o===1?e:e.map((n,r)=>T(t[r],n,o))}var ai=740,li=10,ko=20.2,ui=jt(ko/100);function Fo(t,e,o){return t<=0||Math.abs(e)>=o?1/0:t-Math.sqrt(o**2-e**2)}function Go(t,e){let o=Po(t),n=(o.length-1)/3,r=Math.max(li,Math.ceil(ai/n)),i=Kt(o,r),c=[],a=[];for(let u of ct){let l=Math.cos(u),s=Math.sin(u),f=0,p=1/0;for(let d=0;d<i.length;d++){let{x:h,y:C}=i[d],E=i[(d+1)%i.length],g=h*l+C*s,m=h*s-C*l,w=E.x*s-E.y*l;if(m*w<=0&&m!==w){let _=m/(m-w);f=Math.max(f,g+_*((E.x-h)*l+(E.y-C)*s))}p=Math.min(p,Fo(g,m,ko))}c.push(e?1:jt(f/100)),a.push(jt(p/100))}return{radii:c,safeRadii:a}}function Do(t){return t.length===ct.length?t:ct.map(e=>bt(t,e))}function zo(t,e){let o=Do(t);if(!o.some(i=>i>0))throw new RangeError("Shape must have a positive radius after resampling");if(e!==void 0)return{radii:o,safeRadii:Do(e)};let n=o.map((i,c)=>({x:i*Math.cos(ct[c]),y:i*Math.sin(ct[c])})),r=ct.map((i,c)=>{let a=Math.cos(i),u=Math.sin(i),l=o[c];for(let s of n){let f=s.x*a+s.y*u,p=s.x*u-s.y*a;l=Math.min(l,Fo(f,p,ui))}return Math.max(0,l)});return{radii:o,safeRadii:r}}U();z();var Ho=new WeakMap;function Uo(t,e){if(!Array.isArray(e))throw new TypeError("Expected an array for "+t);if(e.length===0)throw new RangeError(`${t} must contain at least one radius`);for(let o of e)if(!Number.isFinite(o)||o<0)throw new RangeError(`${t} must contain finite, nonnegative radii`)}function qo(t){let e=Ho.get(t);if(e)return e;let{radii:o,safeRadii:n,zoom:r,shiftY:i,faceY:c=0,travel:a=Ht}=t;if(Uo("radii",o),n!==void 0&&Uo("safeRadii",n),!Array.isArray(a)||a.length!==2)throw new TypeError("Expected a travel pair");if(![r,i,c,a[0],a[1]].every(Number.isFinite))throw new RangeError("Shape zoom, shiftY, faceY and travel must be finite");if(r<=0)throw new RangeError("Shape must have positive zoom");let u={...zo(o,n),zoom:r,shiftY:i,faceY:c,travel:a};return Ho.set(t,u),u}function Bo(t,e,o){return t===e||o===0?t:o===1?e:{radii:Ie(t.radii,e.radii,o),safeRadii:Ie(t.safeRadii,e.safeRadii,o),faceY:T(t.faceY,e.faceY,o),travel:[T(t.travel[0],e.travel[0],o),T(t.travel[1],e.travel[1],o)],zoom:T(t.zoom,e.zoom,o),shiftY:T(t.shiftY,e.shiftY,o)}}var ve="#000000",Zt="#ffffff",fi=[{id:"ink",light:ve,dark:Zt},{id:"brown",light:"#a16c39",dark:"#a36e3a"},{id:"red",light:"#fb2c3f",dark:"#fe3342"},{id:"orange",light:"#fe6a10",dark:"#fd690d"},{id:"amber",light:"#f69312",dark:"#f79411"},{id:"green",light:"#13c16f",dark:"#13c16f"},{id:"turquoise",light:"#15b8a3",dark:"#15baa6"},{id:"blue",light:"#1e86fc",dark:"#1f87fc"},{id:"purple",light:"#905afa",dark:"#935efd"},{id:"pink",light:"#f93498",dark:"#fd369b"},{id:"gray",light:"#959595",dark:"#777777"}],Xo=fi,$t="ink",Yo=Symbol("color"),Le=["body","eyes"],di=st(Xo.map(({id:t,light:e,dark:o})=>({id:t,light:Vo(e),dark:Vo(o)})));function It(t){let e=Number.parseInt(t.slice(1),16);return[(e>>16)/255,(e>>8&255)/255,(e&255)/255]}function Vo(t){return{body:It(t),eyes:It(t===Zt?ve:Zt)}}function Ne(t){return typeof t=="string"&&/^#[\da-f]{6}$/i.test(t)}function pi(t){let e=n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4,o=.2126*e(t[0])+.7152*e(t[1])+.0722*e(t[2]);return It((o+.05)**2>.05*1.05?ve:Zt)}function Re({body:t,eyes:e}){if(!Ne(t)||e!==void 0&&!Ne(e))throw new TypeError("Expected a six-digit hex color");let o=It(t);return{body:o,eyes:e===void 0?pi(o):It(e)}}function Me(t){we(t,[...Le,"dark","name"],"color"),t.dark!==void 0&&J(t.dark,Le,"dark");let e=Re(t),o=t.dark?Re({...t,...t.dark}):e,n={light:e,dark:o};return Object.freeze({name:t.name??"custom",[Yo]:n})}function Pe(t,e){var o,n;return typeof t=="string"?Ne(t)?Re({body:t}):(o=di(t))==null?void 0:o[e]:(n=t==null?void 0:t[Yo])==null?void 0:n[e]}function Wo(t,e){return t===e||Le.every(o=>t[o].every((n,r)=>n===e[o][r]))}var Ko={circle:`M 100 0
+    C 100 4.363 99.714 8.727 99.145 13.053
+    C 98.575 17.379 97.722 21.667 96.593 25.882
+    C 95.463 30.097 94.058 34.237 92.388 38.268
+    C 90.718 42.3 88.784 46.221 86.603 50
+    C 84.421 53.779 81.992 57.415 79.335 60.876
+    C 76.679 64.338 73.796 67.625 70.711 70.711
+    C 67.625 73.796 64.338 76.679 60.876 79.335
+    C 57.415 81.992 53.779 84.421 50 86.603
+    C 46.221 88.784 42.3 90.718 38.268 92.388
+    C 34.237 94.058 30.097 95.463 25.882 96.593
+    C 21.667 97.722 17.379 98.575 13.053 99.145
+    C 8.727 99.714 4.363 100 0 100
+    C -4.363 100 -8.727 99.714 -13.053 99.145
+    C -17.379 98.575 -21.667 97.722 -25.882 96.593
+    C -30.097 95.463 -34.237 94.058 -38.268 92.388
+    C -42.3 90.718 -46.221 88.784 -50 86.603
+    C -53.779 84.421 -57.415 81.992 -60.876 79.335
+    C -64.338 76.679 -67.625 73.796 -70.711 70.711
+    C -73.796 67.625 -76.679 64.338 -79.335 60.876
+    C -81.992 57.415 -84.421 53.779 -86.603 50
+    C -88.784 46.221 -90.718 42.3 -92.388 38.268
+    C -94.058 34.237 -95.463 30.097 -96.593 25.882
+    C -97.722 21.667 -98.575 17.379 -99.145 13.053
+    C -99.714 8.727 -100 4.363 -100 0
+    C -100 -4.363 -99.714 -8.727 -99.145 -13.053
+    C -98.575 -17.379 -97.722 -21.667 -96.593 -25.882
+    C -95.463 -30.097 -94.058 -34.237 -92.388 -38.268
+    C -90.718 -42.3 -88.784 -46.221 -86.603 -50
+    C -84.421 -53.779 -81.992 -57.415 -79.335 -60.876
+    C -76.679 -64.338 -73.796 -67.625 -70.711 -70.711
+    C -67.625 -73.796 -64.338 -76.679 -60.876 -79.335
+    C -57.415 -81.992 -53.779 -84.421 -50 -86.603
+    C -46.221 -88.784 -42.3 -90.718 -38.268 -92.388
+    C -34.237 -94.058 -30.097 -95.463 -25.882 -96.593
+    C -21.667 -97.722 -17.379 -98.575 -13.053 -99.145
+    C -8.727 -99.714 -4.363 -100 0 -100
+    C 4.363 -100 8.727 -99.714 13.053 -99.145
+    C 17.379 -98.575 21.667 -97.722 25.882 -96.593
+    C 30.097 -95.463 34.237 -94.058 38.268 -92.388
+    C 42.3 -90.718 46.221 -88.784 50 -86.603
+    C 53.779 -84.421 57.415 -81.992 60.876 -79.335
+    C 64.338 -76.679 67.625 -73.796 70.711 -70.711
+    C 73.796 -67.625 76.679 -64.338 79.335 -60.876
+    C 81.992 -57.415 84.421 -53.779 86.603 -50
+    C 88.784 -46.221 90.718 -42.3 92.388 -38.268
+    C 94.058 -34.237 95.463 -30.097 96.593 -25.882
+    C 97.722 -21.667 98.575 -17.379 99.145 -13.053
+    C 99.714 -8.727 100 -4.363 100 0
+    Z`,triangle:`M -23.242 -100.086
+    C -7.438 -113.562 7.438 -113.562 23.242 -100.086
+    C 39.046 -86.61 55.778 -59.657 71.632 -32.197
+    C 87.486 -4.737 102.462 23.23 106.231 43.655
+    C 109.999 64.08 102.562 76.962 82.989 83.911
+    C 63.416 90.859 31.708 91.873 0 91.873
+    C -31.708 91.873 -63.416 90.859 -82.989 83.911
+    C -102.562 76.962 -109.999 64.08 -106.231 43.655
+    C -102.462 23.23 -87.486 -4.737 -71.632 -32.197
+    C -55.778 -59.657 -39.046 -86.61 -23.242 -100.086
+    Z`,diamond:`M -17.723 -104.748
+    C -4.661 -112.82 4.661 -112.82 17.723 -104.748
+    C 30.784 -96.676 47.587 -80.533 64.06 -64.06
+    C 80.533 -47.587 96.676 -30.784 104.748 -17.723
+    C 112.82 -4.661 112.82 4.661 104.748 17.723
+    C 96.676 30.784 80.533 47.587 64.06 64.06
+    C 47.587 80.533 30.784 96.676 17.723 104.748
+    C 4.661 112.82 -4.661 112.82 -17.723 104.748
+    C -30.784 96.676 -47.587 80.533 -64.06 64.06
+    C -80.533 47.587 -96.676 30.784 -104.748 17.723
+    C -112.82 4.661 -112.82 -4.661 -104.748 -17.723
+    C -96.676 -30.784 -80.533 -47.587 -64.06 -64.06
+    C -47.587 -80.533 -30.784 -96.676 -17.723 -104.748
+    Z`,squircle:`M 91.74 0
+    C 91.74 5.348 91.747 10.696 91.713 16.045
+    C 91.68 21.393 91.604 26.742 91.347 32.084
+    C 91.09 37.426 90.651 42.762 89.793 48.044
+    C 88.935 53.327 87.658 58.556 85.566 63.483
+    C 83.474 68.41 80.567 73.036 76.801 76.801
+    C 73.036 80.567 68.41 83.474 63.483 85.566
+    C 58.556 87.658 53.327 88.935 48.044 89.793
+    C 42.762 90.651 37.426 91.09 32.084 91.347
+    C 26.742 91.604 21.393 91.68 16.045 91.713
+    C 10.696 91.747 5.348 91.74 0 91.74
+    C -5.348 91.74 -10.696 91.747 -16.045 91.713
+    C -21.393 91.68 -26.742 91.604 -32.084 91.347
+    C -37.426 91.09 -42.762 90.651 -48.044 89.793
+    C -53.327 88.935 -58.556 87.658 -63.483 85.566
+    C -68.41 83.474 -73.036 80.567 -76.801 76.801
+    C -80.567 73.036 -83.474 68.41 -85.566 63.483
+    C -87.658 58.556 -88.935 53.327 -89.793 48.044
+    C -90.651 42.762 -91.09 37.426 -91.347 32.084
+    C -91.604 26.742 -91.68 21.393 -91.713 16.045
+    C -91.747 10.696 -91.74 5.348 -91.74 0
+    C -91.74 -5.348 -91.747 -10.696 -91.713 -16.045
+    C -91.68 -21.393 -91.604 -26.742 -91.347 -32.084
+    C -91.09 -37.426 -90.651 -42.762 -89.793 -48.044
+    C -88.935 -53.327 -87.658 -58.556 -85.566 -63.483
+    C -83.474 -68.41 -80.567 -73.036 -76.801 -76.801
+    C -73.036 -80.567 -68.41 -83.474 -63.483 -85.566
+    C -58.556 -87.658 -53.327 -88.935 -48.044 -89.793
+    C -42.762 -90.651 -37.426 -91.09 -32.084 -91.347
+    C -26.742 -91.604 -21.393 -91.68 -16.045 -91.713
+    C -10.696 -91.747 -5.348 -91.74 0 -91.74
+    C 5.348 -91.74 10.696 -91.747 16.045 -91.713
+    C 21.393 -91.68 26.742 -91.604 32.084 -91.347
+    C 37.426 -91.09 42.762 -90.651 48.044 -89.793
+    C 53.327 -88.935 58.556 -87.658 63.483 -85.566
+    C 68.41 -83.474 73.036 -80.567 76.801 -76.801
+    C 80.567 -73.036 83.474 -68.41 85.566 -63.483
+    C 87.658 -58.556 88.935 -53.327 89.793 -48.044
+    C 90.651 -42.762 91.09 -37.426 91.347 -32.084
+    C 91.604 -26.742 91.68 -21.393 91.713 -16.045
+    C 91.747 -10.696 91.74 -5.348 91.74 0
+    Z`,capsule:`M 0 -73.544
+    C 8.803 -73.544 17.606 -73.519 26.417 -73.396
+    C 35.229 -73.274 44.049 -73.054 52.767 -71.826
+    C 61.485 -70.598 70.101 -68.363 78.015 -64.561
+    C 85.928 -60.759 93.137 -55.39 98.907 -48.776
+    C 104.677 -42.161 109.008 -34.302 111.778 -25.965
+    C 114.547 -17.628 115.757 -8.814 115.757 0
+    C 115.757 8.814 114.547 17.628 111.778 25.965
+    C 109.008 34.302 104.677 42.161 98.907 48.776
+    C 93.137 55.39 85.928 60.759 78.015 64.561
+    C 70.101 68.363 61.485 70.598 52.767 71.826
+    C 44.049 73.054 35.229 73.274 26.417 73.396
+    C 17.606 73.519 8.803 73.544 0 73.544
+    C -8.803 73.544 -17.606 73.519 -26.417 73.396
+    C -35.229 73.274 -44.049 73.054 -52.767 71.826
+    C -61.485 70.598 -70.101 68.363 -78.015 64.561
+    C -85.928 60.759 -93.137 55.39 -98.907 48.776
+    C -104.677 42.161 -109.008 34.302 -111.778 25.965
+    C -114.547 17.628 -115.757 8.814 -115.757 0
+    C -115.757 -8.814 -114.547 -17.628 -111.778 -25.965
+    C -109.008 -34.302 -104.677 -42.161 -98.907 -48.776
+    C -93.137 -55.39 -85.928 -60.759 -78.015 -64.561
+    C -70.101 -68.363 -61.485 -70.598 -52.767 -71.826
+    C -44.049 -73.054 -35.229 -73.274 -26.417 -73.396
+    C -17.606 -73.519 -8.803 -73.544 0 -73.544
+    Z`,hexagon:`M 39.932 -93.746
+    C 49.918 -92.231 54.915 -89.345 61.22 -81.455
+    C 67.524 -73.565 75.136 -60.67 82.623 -47.702
+    C 90.109 -34.735 97.471 -21.695 101.152 -12.29
+    C 104.833 -2.885 104.833 2.885 101.152 12.29
+    C 97.471 21.695 90.109 34.735 82.623 47.702
+    C 75.136 60.67 67.524 73.565 61.22 81.455
+    C 54.915 89.345 49.918 92.231 39.932 93.746
+    C 29.947 95.26 14.973 95.405 0 95.405
+    C -14.973 95.405 -29.947 95.26 -39.932 93.746
+    C -49.918 92.231 -54.915 89.345 -61.22 81.455
+    C -67.524 73.565 -75.136 60.67 -82.623 47.702
+    C -90.109 34.735 -97.471 21.695 -101.152 12.29
+    C -104.833 2.885 -104.833 -2.885 -101.152 -12.29
+    C -97.471 -21.695 -90.109 -34.735 -82.623 -47.702
+    C -75.136 -60.67 -67.524 -73.565 -61.22 -81.455
+    C -54.915 -89.345 -49.918 -92.231 -39.932 -93.746
+    C -29.947 -95.26 -14.973 -95.405 0 -95.405
+    C 14.973 -95.405 29.947 -95.26 39.932 -93.746
+    Z`,pebble:`M 103.663 -0.968
+    C 103.145 2.404 102.429 5.724 101.572 8.976
+    C 100.716 12.227 99.687 15.408 98.541 18.512
+    C 97.394 21.615 96.103 24.637 94.712 27.578
+    C 93.321 30.519 91.81 33.373 90.213 36.147
+    C 88.615 38.92 86.917 41.608 85.14 44.215
+    C 83.363 46.821 81.5 49.345 79.561 51.786
+    C 77.622 54.228 75.607 56.589 73.514 58.864
+    C 71.422 61.14 69.258 63.335 67.015 65.438
+    C 64.772 67.541 62.458 69.561 60.065 71.48
+    C 57.672 73.398 55.208 75.227 52.666 76.942
+    C 50.124 78.657 47.513 80.272 44.828 81.761
+    C 42.143 83.25 39.391 84.625 36.575 85.864
+    C 33.759 87.102 30.883 88.214 27.954 89.178
+    C 25.025 90.143 22.046 90.968 19.029 91.641
+    C 16.012 92.314 12.959 92.837 9.883 93.206
+    C 6.808 93.576 3.711 93.789 0.608 93.851
+    C -2.495 93.913 -5.604 93.817 -8.704 93.575
+    C -11.804 93.334 -14.894 92.937 -17.964 92.402
+    C -21.034 91.866 -24.081 91.182 -27.098 90.367
+    C -30.115 89.552 -33.098 88.596 -36.044 87.517
+    C -38.989 86.438 -41.893 85.226 -44.753 83.896
+    C -47.613 82.566 -50.425 81.111 -53.186 79.54
+    C -55.947 77.969 -58.656 76.279 -61.304 74.472
+    C -63.953 72.665 -66.543 70.742 -69.061 68.7
+    C -71.579 66.658 -74.031 64.503 -76.393 62.224
+    C -78.755 59.946 -81.04 57.554 -83.213 55.039
+    C -85.386 52.523 -87.466 49.896 -89.409 47.147
+    C -91.352 44.398 -93.18 41.54 -94.844 38.569
+    C -96.508 35.599 -98.032 32.526 -99.365 29.358
+    C -100.697 26.189 -101.863 22.933 -102.812 19.603
+    C -103.761 16.273 -104.518 12.876 -105.038 9.437
+    C -105.558 5.997 -105.863 2.518 -105.921 -0.968
+    C -105.978 -4.455 -105.804 -7.947 -105.382 -11.408
+    C -104.959 -14.868 -104.296 -18.297 -103.395 -21.656
+    C -102.495 -25.015 -101.355 -28.303 -100 -31.488
+    C -98.645 -34.672 -97.063 -37.748 -95.296 -40.693
+    C -93.529 -43.638 -91.557 -46.443 -89.438 -49.099
+    C -87.319 -51.755 -85.026 -54.248 -82.626 -56.584
+    C -80.226 -58.92 -77.688 -61.079 -75.082 -63.086
+    C -72.476 -65.093 -69.771 -66.92 -67.032 -68.608
+    C -64.293 -70.296 -61.49 -71.814 -58.681 -73.213
+    C -55.873 -74.612 -53.031 -75.858 -50.201 -77.009
+    C -47.37 -78.16 -44.53 -79.184 -41.707 -80.135
+    C -38.885 -81.086 -36.065 -81.937 -33.26 -82.734
+    C -30.456 -83.532 -27.658 -84.256 -24.864 -84.938
+    C -22.07 -85.62 -19.277 -86.25 -16.473 -86.84
+    C -13.669 -87.43 -10.853 -87.98 -8.011 -88.482
+    C -5.169 -88.984 -2.3 -89.449 0.608 -89.847
+    C 3.517 -90.245 6.466 -90.599 9.461 -90.858
+    C 12.457 -91.118 15.503 -91.316 18.593 -91.387
+    C 21.684 -91.458 24.826 -91.443 28 -91.268
+    C 31.174 -91.092 34.392 -90.801 37.618 -90.319
+    C 40.845 -89.838 44.097 -89.21 47.325 -88.369
+    C 50.553 -87.528 53.777 -86.514 56.939 -85.274
+    C 60.102 -84.034 63.223 -82.602 66.241 -80.942
+    C 69.259 -79.283 72.194 -77.422 74.985 -75.345
+    C 77.776 -73.269 80.44 -70.993 82.925 -68.524
+    C 85.41 -66.056 87.727 -63.403 89.838 -60.59
+    C 91.948 -57.776 93.855 -54.804 95.539 -51.71
+    C 97.223 -48.616 98.677 -45.397 99.903 -42.098
+    C 101.128 -38.798 102.109 -35.413 102.866 -31.988
+    C 103.623 -28.563 104.132 -25.093 104.432 -21.62
+    C 104.731 -18.148 104.791 -14.668 104.662 -11.217
+    C 104.532 -7.766 104.18 -4.341 103.663 -0.968
+    Z`,cloud:`M 103.788 -7.624
+    C 105.246 -4.278 106.38 -0.787 107.157 2.779
+    C 107.933 6.346 108.362 9.99 108.427 13.64
+    C 108.492 17.289 108.2 20.946 107.551 24.538
+    C 106.902 28.13 105.9 31.658 104.562 35.055
+    C 103.225 38.451 101.552 41.715 99.576 44.785
+    C 97.601 47.854 95.322 50.728 92.785 53.353
+    C 90.249 55.978 87.45 58.35 84.45 60.429
+    C 81.45 62.508 78.24 64.288 74.892 65.741
+    C 71.543 67.194 68.046 68.312 64.478 69.083
+    C 60.91 69.854 56.47 69.082 53.61 70.324
+    C 50.75 71.566 49.191 74.892 46.731 76.948
+    C 44.272 79.004 41.658 80.909 38.903 82.612
+    C 36.149 84.314 33.26 85.826 30.266 87.119
+    C 27.273 88.412 24.177 89.491 21.012 90.336
+    C 17.848 91.182 14.616 91.797 11.355 92.17
+    C 8.095 92.543 4.805 92.676 1.527 92.567
+    C -1.752 92.458 -5.02 92.105 -8.238 91.519
+    C -11.456 90.932 -14.624 90.108 -17.706 89.064
+    C -20.788 88.02 -23.782 86.75 -26.656 85.283
+    C -29.531 83.815 -32.262 82.085 -34.891 80.295
+    C -37.52 78.505 -39.435 75.48 -42.408 74.572
+    C -45.381 73.664 -49.7 74.859 -53.346 74.498
+    C -56.992 74.137 -60.625 73.449 -64.166 72.422
+    C -67.708 71.396 -71.17 70.047 -74.479 68.381
+    C -77.788 66.715 -80.953 64.744 -83.909 62.491
+    C -86.865 60.238 -89.619 57.71 -92.114 54.944
+    C -94.608 52.179 -96.85 49.18 -98.793 45.998
+    C -100.736 42.816 -102.384 39.451 -103.706 35.965
+    C -105.028 32.478 -106.023 28.867 -106.678 25.199
+    C -107.333 21.531 -107.641 17.803 -107.608 14.084
+    C -107.575 10.365 -107.19 6.652 -106.474 3.013
+    C -105.759 -0.626 -104.699 -4.193 -103.334 -7.624
+    C -101.969 -11.056 -100.28 -14.352 -98.322 -17.459
+    C -96.365 -20.565 -94.116 -23.479 -91.647 -26.158
+    C -89.178 -28.836 -85.736 -31.054 -83.582 -33.442
+    C -81.427 -35.829 -79.572 -38.142 -78.655 -40.837
+    C -77.739 -43.531 -78.414 -47.012 -77.886 -50.071
+    C -77.359 -53.131 -76.568 -56.159 -75.511 -59.099
+    C -74.453 -62.039 -73.138 -64.896 -71.576 -67.618
+    C -70.015 -70.34 -68.212 -72.931 -66.192 -75.343
+    C -64.172 -77.755 -61.938 -79.992 -59.524 -82.014
+    C -57.109 -84.036 -54.515 -85.844 -51.784 -87.41
+    C -49.054 -88.975 -46.186 -90.296 -43.229 -91.357
+    C -40.273 -92.417 -37.226 -93.211 -34.142 -93.735
+    C -31.058 -94.26 -27.933 -94.507 -24.823 -94.487
+    C -21.713 -94.467 -18.613 -94.168 -15.578 -93.615
+    C -12.543 -93.063 -9.568 -92.239 -6.704 -91.186
+    C -3.839 -90.133 -1.082 -88.828 1.527 -87.327
+    C 4.135 -85.825 6.538 -83.531 8.874 -82.22
+    C 11.209 -80.91 13.371 -79.459 15.817 -79.468
+    C 18.263 -79.478 21.274 -81.504 24.133 -82.146
+    C 26.991 -82.789 29.924 -83.187 32.876 -83.309
+    C 35.828 -83.43 38.805 -83.292 41.749 -82.876
+    C 44.693 -82.46 47.611 -81.78 50.443 -80.833
+    C 53.276 -79.887 56.03 -78.682 58.651 -77.231
+    C 61.272 -75.78 63.765 -74.088 66.082 -72.18
+    C 68.399 -70.271 70.542 -68.149 72.473 -65.848
+    C 74.403 -63.547 76.121 -61.068 77.599 -58.454
+    C 79.076 -55.84 80.31 -53.09 81.284 -50.255
+    C 82.257 -47.42 82.966 -44.497 83.406 -41.54
+    C 83.846 -38.583 82.616 -35.167 83.905 -32.614
+    C 85.194 -30.061 88.913 -28.062 91.346 -25.491
+    C 93.779 -22.919 96.365 -20.168 98.449 -17.17
+    C 100.534 -14.173 102.33 -10.971 103.788 -7.624
+    Z`,droplet:`M 0 -118.65
+    C 5.408 -118.65 10.817 -115.405 15.405 -111.625
+    C 19.993 -107.846 23.762 -103.532 27.473 -99.1
+    C 31.185 -94.668 34.84 -90.117 38.478 -85.571
+    C 42.116 -81.025 45.736 -76.484 49.335 -71.921
+    C 52.934 -67.357 56.511 -62.772 59.99 -58.114
+    C 63.469 -53.455 66.85 -48.724 70.059 -43.877
+    C 73.269 -39.029 76.307 -34.066 79.049 -28.942
+    C 81.791 -23.817 84.237 -18.531 86.225 -13.069
+    C 88.213 -7.607 89.743 -1.969 90.625 3.767
+    C 91.507 9.503 91.741 15.337 91.461 21.143
+    C 91.18 26.948 90.385 32.726 89.067 38.383
+    C 87.749 44.041 85.909 49.58 83.548 54.888
+    C 81.186 60.196 78.305 65.273 74.948 70.014
+    C 71.591 74.755 67.759 79.159 63.527 83.139
+    C 59.295 87.118 54.663 90.672 49.729 93.738
+    C 44.795 96.804 39.558 99.382 34.125 101.439
+    C 28.692 103.497 23.062 105.034 17.342 106.051
+    C 11.622 107.067 5.811 107.562 0 107.562
+    C -5.811 107.562 -11.622 107.067 -17.342 106.051
+    C -23.062 105.034 -28.692 103.497 -34.125 101.439
+    C -39.558 99.382 -44.795 96.804 -49.729 93.738
+    C -54.663 90.672 -59.295 87.118 -63.527 83.139
+    C -67.759 79.159 -71.591 74.755 -74.948 70.014
+    C -78.305 65.273 -81.186 60.196 -83.548 54.888
+    C -85.909 49.58 -87.749 44.041 -89.067 38.383
+    C -90.385 32.726 -91.18 26.948 -91.461 21.143
+    C -91.741 15.337 -91.507 9.503 -90.625 3.767
+    C -89.743 -1.969 -88.213 -7.607 -86.225 -13.069
+    C -84.237 -18.531 -81.791 -23.817 -79.049 -28.942
+    C -76.307 -34.066 -73.269 -39.029 -70.059 -43.877
+    C -66.85 -48.724 -63.469 -53.455 -59.99 -58.114
+    C -56.511 -62.772 -52.934 -67.357 -49.335 -71.921
+    C -45.736 -76.484 -42.116 -81.025 -38.478 -85.571
+    C -34.84 -90.117 -31.185 -94.668 -27.473 -99.1
+    C -23.762 -103.532 -19.993 -107.846 -15.405 -111.625
+    C -10.817 -115.405 -5.408 -118.65 0 -118.65
+    Z`,ghost:`M 0 -101.99
+    C 4.687 -101.99 9.374 -101.656 14.007 -100.959
+    C 18.64 -100.262 23.22 -99.203 27.68 -97.766
+    C 32.139 -96.329 36.478 -94.516 40.624 -92.336
+    C 44.771 -90.156 48.725 -87.611 52.424 -84.736
+    C 56.123 -81.862 59.566 -78.658 62.707 -75.183
+    C 65.847 -71.707 68.686 -67.959 71.198 -64.003
+    C 73.71 -60.048 75.895 -55.886 77.743 -51.581
+    C 79.591 -47.276 81.102 -42.828 82.301 -38.295
+    C 83.501 -33.763 84.39 -29.146 84.917 -24.492
+    C 85.445 -19.839 85.611 -15.15 85.753 -10.461
+    C 85.894 -5.772 86.011 -1.084 86.337 3.592
+    C 86.662 8.268 87.197 12.932 87.886 17.571
+    C 88.576 22.209 89.422 26.823 90.366 31.416
+    C 91.311 36.01 92.354 40.584 93.285 45.179
+    C 94.215 49.773 95.033 54.389 95.388 59.066
+    C 95.743 63.744 95.636 68.482 94.408 72.962
+    C 93.181 77.442 90.834 81.663 87.585 84.954
+    C 84.336 88.245 80.187 90.605 75.699 91.943
+    C 71.211 93.28 66.385 93.595 61.889 92.665
+    C 57.392 91.735 53.226 89.56 49.215 86.946
+    C 45.204 84.333 41.349 81.279 37.024 80.364
+    C 32.698 79.448 27.902 80.671 23.94 83.082
+    C 19.977 85.493 16.848 89.093 12.997 91.732
+    C 9.146 94.372 4.573 96.051 0 96.051
+    C -4.573 96.051 -9.146 94.372 -12.997 91.732
+    C -16.848 89.093 -19.977 85.493 -23.94 83.082
+    C -27.902 80.671 -32.698 79.448 -37.024 80.364
+    C -41.349 81.279 -45.204 84.333 -49.215 86.946
+    C -53.226 89.56 -57.392 91.735 -61.889 92.665
+    C -66.385 93.595 -71.211 93.28 -75.699 91.943
+    C -80.187 90.605 -84.336 88.245 -87.585 84.954
+    C -90.834 81.663 -93.181 77.442 -94.408 72.962
+    C -95.636 68.482 -95.743 63.744 -95.388 59.066
+    C -95.033 54.389 -94.215 49.773 -93.285 45.179
+    C -92.354 40.584 -91.311 36.01 -90.366 31.416
+    C -89.422 26.823 -88.576 22.209 -87.886 17.571
+    C -87.197 12.932 -86.662 8.268 -86.337 3.592
+    C -86.011 -1.084 -85.894 -5.772 -85.753 -10.461
+    C -85.611 -15.15 -85.445 -19.839 -84.917 -24.492
+    C -84.39 -29.146 -83.501 -33.763 -82.301 -38.295
+    C -81.102 -42.828 -79.591 -47.276 -77.743 -51.581
+    C -75.895 -55.886 -73.71 -60.048 -71.198 -64.003
+    C -68.686 -67.959 -65.847 -71.707 -62.707 -75.183
+    C -59.566 -78.658 -56.123 -81.862 -52.424 -84.736
+    C -48.725 -87.611 -44.771 -90.156 -40.624 -92.336
+    C -36.478 -94.516 -32.139 -96.329 -27.68 -97.766
+    C -23.22 -99.203 -18.64 -100.262 -14.007 -100.959
+    C -9.374 -101.656 -4.687 -101.99 0 -101.99
+    Z`,spark:`M 0 -121.5
+    C 27.111 -121.5 30.124 -82.339 56.231 -56.231
+    C 82.339 -30.124 121.5 -27.111 121.5 0
+    C 121.5 27.111 82.339 30.124 56.231 56.231
+    C 30.124 82.339 27.111 121.5 0 121.5
+    C -27.111 121.5 -30.124 82.339 -56.231 56.231
+    C -82.339 30.124 -121.5 27.111 -121.5 0
+    C -121.5 -27.111 -82.339 -30.124 -56.231 -56.231
+    C -30.124 -82.339 -27.111 -121.5 0 -121.5
+    Z`,pentagon:`M 97.493 3.787
+    C 96.447 6.977 95.458 10.067 94.47 13.091
+    C 93.481 16.116 92.528 19.077 91.574 22.002
+    C 90.621 24.928 89.684 27.821 88.746 30.708
+    C 87.807 33.595 86.87 36.475 85.928 39.38
+    C 84.987 42.284 84.03 45.207 83.067 48.187
+    C 82.103 51.167 81.108 54.19 80.102 57.31
+    C 79.097 60.429 78.043 63.62 76.969 66.954
+    C 75.895 70.288 75.055 74.027 73.573 77.36
+    C 72.092 80.694 70.481 84.126 68.152 86.83
+    C 65.823 89.534 63.008 91.74 59.849 93.357
+    C 56.689 94.974 53.086 95.817 49.478 96.354
+    C 45.87 96.891 41.955 96.494 38.406 96.508
+    C 34.858 96.523 31.443 96.517 28.127 96.508
+    C 24.811 96.5 21.599 96.514 18.443 96.508
+    C 15.288 96.503 12.196 96.511 9.132 96.508
+    C 6.068 96.506 3.034 96.508 0 96.508
+    C -3.034 96.508 -6.068 96.506 -9.132 96.508
+    C -12.196 96.511 -15.288 96.503 -18.443 96.508
+    C -21.599 96.514 -24.811 96.5 -28.127 96.508
+    C -31.443 96.517 -34.858 96.523 -38.406 96.508
+    C -41.955 96.494 -45.87 96.891 -49.478 96.354
+    C -53.086 95.817 -56.689 94.974 -59.849 93.357
+    C -63.008 91.74 -65.823 89.534 -68.152 86.83
+    C -70.481 84.126 -72.092 80.694 -73.573 77.36
+    C -75.055 74.027 -75.895 70.288 -76.969 66.954
+    C -78.043 63.62 -79.097 60.429 -80.102 57.31
+    C -81.108 54.19 -82.103 51.167 -83.067 48.187
+    C -84.03 45.207 -84.987 42.284 -85.928 39.38
+    C -86.87 36.475 -87.807 33.595 -88.746 30.708
+    C -89.684 27.821 -90.621 24.928 -91.574 22.002
+    C -92.528 19.077 -93.481 16.116 -94.47 13.091
+    C -95.458 10.067 -96.447 6.977 -97.493 3.787
+    C -98.539 0.597 -99.668 -2.702 -100.716 -6.133
+    C -101.764 -9.564 -103.318 -13.235 -103.735 -16.847
+    C -104.152 -20.459 -104.073 -24.094 -103.242 -27.531
+    C -102.411 -30.969 -100.926 -34.228 -98.842 -37.154
+    C -96.757 -40.081 -93.673 -42.458 -90.884 -44.792
+    C -88.096 -47.125 -84.972 -49.1 -82.174 -51.12
+    C -79.376 -53.14 -76.702 -55.104 -74.075 -57.004
+    C -71.447 -58.905 -68.9 -60.769 -66.381 -62.594
+    C -63.862 -64.42 -61.388 -66.224 -58.924 -68.012
+    C -56.46 -69.801 -54.011 -71.58 -51.553 -73.367
+    C -49.095 -75.155 -46.625 -76.944 -44.125 -78.764
+    C -41.625 -80.585 -39.085 -82.418 -36.491 -84.311
+    C -33.897 -86.203 -31.235 -88.117 -28.488 -90.125
+    C -25.741 -92.133 -22.924 -94.335 -19.919 -96.351
+    C -16.913 -98.367 -13.809 -100.865 -10.437 -102.186
+    C -7.066 -103.506 -3.534 -104.213 0 -104.213
+    C 3.534 -104.213 7.066 -103.506 10.437 -102.186
+    C 13.809 -100.865 16.913 -98.367 19.919 -96.351
+    C 22.924 -94.335 25.741 -92.133 28.488 -90.125
+    C 31.235 -88.117 33.897 -86.203 36.491 -84.311
+    C 39.085 -82.418 41.625 -80.585 44.125 -78.764
+    C 46.625 -76.944 49.095 -75.155 51.553 -73.367
+    C 54.011 -71.58 56.46 -69.801 58.924 -68.012
+    C 61.388 -66.224 63.862 -64.42 66.381 -62.594
+    C 68.9 -60.769 71.447 -58.905 74.075 -57.004
+    C 76.702 -55.104 79.376 -53.14 82.174 -51.12
+    C 84.972 -49.1 88.096 -47.125 90.884 -44.792
+    C 93.673 -42.458 96.757 -40.081 98.842 -37.154
+    C 100.926 -34.228 102.411 -30.969 103.242 -27.531
+    C 104.073 -24.094 104.152 -20.459 103.735 -16.847
+    C 103.318 -13.235 101.764 -9.564 100.716 -6.133
+    C 99.668 -2.702 98.539 0.597 97.493 3.787
+    Z`,octopus:`M 0 -101.822
+    C 3.747 -101.822 7.493 -101.605 11.213 -101.163
+    C 14.934 -100.722 18.627 -100.055 22.265 -99.161
+    C 25.903 -98.267 29.485 -97.145 32.981 -95.797
+    C 36.476 -94.45 39.885 -92.878 43.176 -91.09
+    C 46.468 -89.302 49.642 -87.297 52.669 -85.09
+    C 55.696 -82.884 58.575 -80.475 61.279 -77.882
+    C 63.982 -75.29 66.51 -72.514 68.836 -69.578
+    C 71.162 -66.642 73.286 -63.546 75.185 -60.317
+    C 77.083 -57.089 78.757 -53.727 80.186 -50.266
+    C 81.616 -46.804 82.803 -43.241 83.732 -39.613
+    C 84.66 -35.984 85.331 -32.29 85.749 -28.568
+    C 86.167 -24.846 86.332 -21.095 86.208 -17.35
+    C 86.084 -13.605 85.671 -9.866 85.03 -6.185
+    C 84.389 -2.504 83.519 1.118 82.706 4.811
+    C 81.894 8.504 81.138 12.268 81.544 15.9
+    C 81.95 19.532 83.518 23.032 85.732 26.015
+    C 87.946 28.997 90.806 31.463 93.636 33.932
+    C 96.466 36.401 99.267 38.874 101.723 41.705
+    C 104.179 44.536 106.291 47.725 107.343 51.246
+    C 108.394 54.766 108.386 58.619 107.526 62.244
+    C 106.667 65.87 104.956 69.268 102.524 72.064
+    C 100.093 74.86 96.941 77.054 93.453 78.293
+    C 89.966 79.531 86.144 79.814 82.475 79.273
+    C 78.806 78.732 75.29 77.367 71.948 75.616
+    C 68.607 73.866 65.438 71.73 61.888 70.879
+    C 58.337 70.028 54.404 70.461 51.594 72.487
+    C 48.784 74.513 47.096 78.131 45.343 81.561
+    C 43.59 84.99 41.772 88.23 39.296 90.955
+    C 36.819 93.679 33.683 95.888 30.136 96.932
+    C 26.589 97.975 22.63 97.853 19.205 96.633
+    C 15.78 95.413 12.89 93.095 9.778 90.799
+    C 6.666 88.503 3.333 86.229 0 86.229
+    C -3.333 86.229 -6.666 88.503 -9.778 90.799
+    C -12.89 93.095 -15.78 95.413 -19.205 96.633
+    C -22.63 97.853 -26.589 97.975 -30.136 96.932
+    C -33.683 95.888 -36.819 93.679 -39.296 90.955
+    C -41.772 88.23 -43.59 84.99 -45.343 81.561
+    C -47.096 78.131 -48.784 74.513 -51.594 72.487
+    C -54.404 70.461 -58.337 70.028 -61.888 70.879
+    C -65.438 71.73 -68.607 73.866 -71.948 75.616
+    C -75.29 77.367 -78.806 78.732 -82.475 79.273
+    C -86.144 79.814 -89.966 79.531 -93.453 78.293
+    C -96.941 77.054 -100.093 74.86 -102.524 72.064
+    C -104.956 69.268 -106.667 65.87 -107.526 62.244
+    C -108.386 58.619 -108.394 54.766 -107.343 51.246
+    C -106.291 47.725 -104.179 44.536 -101.723 41.705
+    C -99.267 38.874 -96.466 36.401 -93.636 33.932
+    C -90.806 31.463 -87.946 28.997 -85.732 26.015
+    C -83.518 23.032 -81.95 19.532 -81.544 15.9
+    C -81.138 12.268 -81.894 8.504 -82.706 4.811
+    C -83.519 1.118 -84.389 -2.504 -85.03 -6.185
+    C -85.671 -9.866 -86.084 -13.605 -86.208 -17.35
+    C -86.332 -21.095 -86.167 -24.846 -85.749 -28.568
+    C -85.331 -32.29 -84.66 -35.984 -83.732 -39.613
+    C -82.803 -43.241 -81.616 -46.804 -80.186 -50.266
+    C -78.757 -53.727 -77.083 -57.089 -75.185 -60.317
+    C -73.286 -63.546 -71.162 -66.642 -68.836 -69.578
+    C -66.51 -72.514 -63.982 -75.29 -61.279 -77.882
+    C -58.575 -80.475 -55.696 -82.884 -52.669 -85.09
+    C -49.642 -87.297 -46.468 -89.302 -43.176 -91.09
+    C -39.885 -92.878 -36.476 -94.45 -32.981 -95.797
+    C -29.485 -97.145 -25.903 -98.267 -22.265 -99.161
+    C -18.627 -100.055 -14.934 -100.722 -11.213 -101.163
+    C -7.493 -101.605 -3.747 -101.822 0 -101.822
+    Z`,flower:`M 0 -110.293
+    C 11.009 -110.293 22.018 -104.288 28.19 -96.282
+    C 34.362 -88.275 35.696 -78.267 37.594 -71.441
+    C 39.492 -64.616 41.953 -60.973 45.296 -58.544
+    C 48.64 -56.115 52.865 -54.9 59.942 -55.204
+    C 67.02 -55.508 76.951 -57.332 86.473 -53.937
+    C 95.995 -50.541 105.108 -41.926 108.51 -31.456
+    C 111.912 -20.986 109.603 -8.66 103.895 -0.316
+    C 98.188 8.028 89.082 12.39 83.177 16.304
+    C 77.272 20.218 74.568 23.685 73.291 27.615
+    C 72.014 31.545 72.164 35.939 74.641 42.576
+    C 77.117 49.214 81.92 58.095 81.633 68.2
+    C 81.346 78.305 75.969 89.634 67.063 96.105
+    C 58.156 102.576 45.72 104.189 36.021 101.339
+    C 26.322 98.489 19.359 91.177 13.812 86.77
+    C 8.265 82.364 4.132 80.864 0 80.864
+    C -4.132 80.864 -8.265 82.364 -13.812 86.77
+    C -19.359 91.177 -26.322 98.489 -36.021 101.339
+    C -45.72 104.189 -58.156 102.576 -67.063 96.105
+    C -75.969 89.634 -81.346 78.305 -81.633 68.2
+    C -81.92 58.095 -77.117 49.214 -74.641 42.576
+    C -72.164 35.939 -72.014 31.545 -73.291 27.615
+    C -74.568 23.685 -77.272 20.218 -83.177 16.304
+    C -89.082 12.39 -98.188 8.028 -103.895 -0.316
+    C -109.603 -8.66 -111.912 -20.986 -108.51 -31.456
+    C -105.108 -41.926 -95.995 -50.541 -86.473 -53.937
+    C -76.951 -57.332 -67.02 -55.508 -59.942 -55.204
+    C -52.865 -54.9 -48.64 -56.115 -45.296 -58.544
+    C -41.953 -60.973 -39.492 -64.616 -37.594 -71.441
+    C -35.696 -78.267 -34.362 -88.275 -28.19 -96.282
+    C -22.018 -104.288 -11.009 -110.293 0 -110.293
+    Z`};var jo="circle";function Z(t,e,o=0,n=Ht){let r;function i(){return r??(r=Go(Ko[t],t==="circle")),r}return{id:t,color:e,faceY:o,travel:n,zoom:1,shiftY:0,get radii(){return i().radii},get safeRadii(){return i().safeRadii}}}var hi=[Z("circle",$t),Z("triangle","orange",.09,[.51,.51]),Z("diamond","green",0,[.64,.57]),Z("squircle","purple"),Z("capsule","pink",0,[.74,.52]),Z("hexagon","turquoise"),Z("pebble","brown"),Z("cloud","blue",0,[.67,.61]),Z("droplet","turquoise",.06,[.57,.53]),Z("ghost","purple",-.05,[.67,.64]),Z("spark","red",0,[.45,.41]),Z("pentagon","pink",.04,[.69,.63]),Z("octopus","orange",-.06,[.61,.62]),Z("flower","amber",.01,[.4,.35])],mi=st(hi);function Zo(t){let e=typeof t=="string"?mi(t):t;if(!e||typeof e!="object")throw new TypeError("Invalid shape");return{shape:qo(e),color:e.color??$t}}z();var Ci=21,Ei=15,yi=.07,Qt={yaw:0,pitch:0,mix:0,spin:0,wander:1,blink:1};function $o(t,e,o){return o===0?Qt:{...Qt,yaw:t/o*Ci,pitch:e/o*-Ei,mix:o,wander:T(1,yi,o)}}function Qo({yaw:t,pitch:e,roll:o},n){return{yaw:T(t,n.yaw,n.mix)-n.spin,pitch:T(e,n.pitch,n.mix),roll:o}}var Ai={natural:{time:1,energy:1,soft:[]},focus:{time:.81,energy:.84,soft:["startle","hop"]},curious:{time:1.08,energy:1.11,soft:["hop"]},unsure:{time:1.09,energy:.88,soft:["work","startle","stretch"]},smile:{time:.96,energy:.96,soft:["think","shake","startle","wink","stretch"]},surprise:{time:.9,energy:.9,soft:["idle","think","speak","nod","shake","laugh"]},concern:{time:1.18,energy:.78,soft:["work","startle","laugh"]},firm:{time:.94,energy:.91,soft:[]},drowsy:{time:1.24,energy:.76,soft:["nod","tilt"]}},gi=.68,xi=1.08;function Oe(t,e,o,n=!0){let r=Bt(t),i=(r==null?void 0:r.preset)??Vt(t),c=Ai[i],a=c.soft.some(u=>u===e);return{expression:i,blink:r==null?void 0:r.blink,gain:n?(o?1:(r==null?void 0:r.amplitude)??c.energy)*(a?gi:1):1,time:o||!n?1:((r==null?void 0:r.durationScale)??c.time)*(a?xi:1)}}U();z();var ke=.36,Ti=.09,Jo=1-ke,Si=.23,_i=.64,Ct={smileBend:.08,smileWidth:.06,round:.14,height:.22,gap:.035},Jt={minWidth:.283,height:.092,widthScale:.98,tiltScale:.22},De={scale:.94,bend:.89},tn=Q(.417,.108,0,-.08,.019),wi=ot(.404,.1,8,.071,.044),bi=ot(.29,.086,5,.012,.052),Ii={x:0,y:0,turn:0,squash:0,scale:1,ground:0},Li=.582,Ni=ot(.433,.106,0,-.097,.018),Ri={reach:Q(.405,.105,0,-.028,.021),grin:Q(.411,.11,0,.083,.007),peek:Q(.336,.096,0,-.026,.04)};function en(t,e,o){let{look:n}=t,{expression:r,gain:i}=e,{progress:c,duration:a,elapsed:u,takeover:l}=o,s=(x,I,b,v)=>lt(c,x,I,b,v),f=(x=0,I=1)=>(1-Math.cos(K*(I*c+x)))/2,p=t.stance??Ii,d=t.stance?s(0,Si,_i,1):1,h=l*d,C=1-h;function E({x=0,y:I=0,turn:b=0,squash:v=0,scale:P=1,ground:H=p.ground},q=t.stance?l:1){var A;let V=H==="plant";if(V&&c===0)return;let y=V?((A=t.footOffset)==null?void 0:A.call(t))??0:p.y*C;N.stance={x:x*i+p.x*C,y:I*i+y,turn:b*i+p.turn*C,squash:v*i+p.squash*C,scale:T(1,P,i)*T(p.scale,1,h),ground:V?1:T(p.ground,H,q*d)}}function g(x,I,b=1,v=N.gaze.roll){let{gaze:P}=N;N.gaze={yaw:T(P.yaw,x,b),pitch:T(P.pitch,I,b),roll:T(P.roll,v,b)}}function m(x){let{eyes:I}=N;N.eyes=[x(I[0],0),x(I[1],1)]}function w(x,I=0){m(b=>{if(r==="smile")return{...b,bend:(b.bend??0)*(1+Ct.smileBend*x),width:b.width*(1+Ct.smileWidth*x)};let v=r==="surprise";return{...b,width:b.width*(1+(v?Ct.round:I)*x),height:b.height*(1+(v?Ct.round:Ct.height)*x)}}),N.gap+=Ct.gap*x}function _(x,I,b){if(b==="wink"){if(r==="smile"||r==="drowsy"||r==="unsure"){let v=bi[I];return{...v,dy:(x.dy??0)+(v.dy??0)}}return wi[I]}if(b!=="blink")return Ri[b];if(e.blink){let v=e.blink(x,I===0?"left":"right");if(!Xt(v))throw new RangeError("Invalid blink target");return v}return r==="smile"?{...x,width:x.width*De.scale,height:x.height*De.scale,bend:(x.bend??0)*De.bend}:r==="drowsy"?{...tn,dy:(x.dy??0)+(tn.dy??0)}:Q(Math.max(Jt.minWidth,x.width*Jt.widthScale),Jt.height,x.tilt*Jt.tiltScale,0,x.dy)}function L(x,I=-1,b="blink"){x>0&&m((v,P)=>I===-1||P===I?qt(v,_(v,P,b),x):v)}function M(x,I,b=a){var H;let v=u%b,P=x-ke*I;return(H=t.suppressBlink)!=null&&H.call(t,P-v)?0:lt(v,P,x,x+Ti*I,x+Jo*I)*n.blink}let N={gaze:t.gaze,eyes:t.eyes,gap:t.gap,stance:p,look:n,expression:r,get direction(){if(t.direction===void 0)throw new TypeError("Only actions have a direction");return t.direction},level:t.level,input:t.input??0,idleOffset:t.idleOffset??0,gain:i,bump:s,wave:f,move:E,aim:g,changeEyes:m,liftEyes:w,shut:L,blink:M,scheduleBlink(x){J(x,["at","duration"],"blink");let I=it(x.duration,"blink duration",Number.MIN_VALUE,a),b=it(x.at,"blink peak",I*ke,a-I*Jo);L(M(b,I))},rest(){N.eyes=Ni,N.gap=Li}};return N}var vi=.41;function D(t){let{id:e,duration:o,poster:n,loop:r=!0,follow:i=!1,takeover:c=0,adapt:a=!0}=t;function u(s,f){let p=Math.max(0,s),d=(r?p%o:Math.min(p,o))/o,h=Oe(f.character,e,r,a),C=en(f,h,{progress:d,duration:o,elapsed:p,takeover:c});i&&(C.gaze=Qo(C.gaze,f.look)),t.pose(d,C);let{gaze:E,gap:g,eyes:m,stance:w}=C;return{gaze:E,gap:g,eyes:m,stance:w}}function l(s){return o*Oe(s,e,r,a).time}return{id:e,duration:o,durationFor:l,follow:i,pose:u,posterFor:s=>n*(s?l(s):o),morph:t.morph,handoffLimit:t.handoffLimit??vi,allowActions:t.allowActions??!0,direction:t.direction,protectBlink:t.protectBlink}}var Mi=Symbol("clip");function Fe(t,e){return(t==null?void 0:t.kind)===e?t[Mi]:void 0}var te={yaw:29,pitch:6,roll:2,retainPitch:.53},ee={x:.069,y:-.017,turn:3.5,squash:-.015},on=D({id:"glance",duration:.74,morph:.305,poster:.4,loop:!1,takeover:.33,direction:"opposite",pose(t,e){let o=e.direction,n=e.bump(0,.271,.498,.868),r=e.bump(.1,.318,.523,.963)-.073*e.bump(.75,.889,.889,1);e.aim(te.yaw*o,e.gaze.pitch*te.retainPitch+te.pitch,n,te.roll*o),e.move({x:ee.x*r*o,y:ee.y*r,turn:ee.turn*r*o,squash:ee.squash*r,ground:0}),e.expression==="curious"&&e.liftEyes(.66*e.bump(.03,.16,.26,.49))}});z();var Pi=.232,Oi=.468,Ge=.08,nn={x:.041,y:-.218},Di=.015,ze={coil:-1.6,flight:4.8,land:-1.9},rn={rise:9,land:-3.5},Lt={coil:.119,push:-.039,stretch:-.034,land:.101,rebound:-.019},sn=D({id:"hop",duration:.86,morph:.21,poster:.47,loop:!1,takeover:.82,pose(t,e){let o=e.bump(0,.141,.146,.305),n=e.bump(.158,.322,.322,.452),r=e.bump(.626,.769,.769,.903),i=e.bump(.811,.909,.909,1),c=at((t-Pi)/Oi),a=Math.min(c,1-c),u=a<Ge?a**2*(2-a/Ge)/Ge:a,l=4*u*(1-u),s=e.bump(.05,.25,.355,.716),f=e.bump(.514,.621,.63,.767);if(e.aim(e.gaze.yaw,e.gaze.pitch+rn.rise*s+rn.land*r),e.move({x:nn.x*l,y:nn.y*l,turn:ze.coil*o+ze.flight*l+ze.land*r,squash:Lt.coil*o+Lt.push*n+Lt.stretch*f+Lt.land*r+Lt.rebound*i,ground:1-l}),e.expression==="smile"){let p=Di*e.bump(.161,.355,.55,.715);e.changeEyes(d=>({...d,bend:(d.bend??0)+p}))}}});var ki=.157,Fi=.205,He={x:.012,turn:.93,yaw:4.5},cn={squash:.019,pitch:1.7},an=D({id:"idle",duration:7.6,morph:.3,poster:0,follow:!0,pose(t,e){let o=.62*e.wave(0,2)+.38*e.wave(0,3),n=e.bump(.12,.19,.337,.43)-e.bump(.635,.68,.81,.93);e.move({x:He.x*n,turn:He.turn*n,squash:-cn.squash*o,ground:1}),e.aim(e.gaze.yaw+He.yaw*n*e.look.wander,e.gaze.pitch+cn.pitch*o*e.look.wander),e.shut(e.blink(1.86+e.idleOffset,ki)+e.blink(5.93-e.idleOffset,Fi))}});z();var Nt={width:.092,height:.017,bend:.048,bounce:.018,gap:.702},ln={rest:9,lift:5},un={first:-3.8,second:3},fn={beat:.075,grin:-.032},dn=D({id:"laugh",duration:1.05,morph:.24,poster:.23,loop:!1,takeover:.51,protectBlink:{until:.8},pose(t,e){let o=e.bump(0,.169,.636,.991),n=e.bump(.054,.222,.236,.379),r=.67*e.bump(.339,.501,.523,.713),i=n+r,a=(e.expression==="concern"?.36:e.expression==="firm"?.67:.92)*o;e.shut(a,-1,"grin"),e.changeEyes(u=>({...u,width:u.width+Nt.width*a,height:u.height+Nt.height*a,bend:(u.bend??0)+Nt.bend*a+Nt.bounce*i})),e.gap=T(e.gap,Nt.gap,a),e.aim(0,ln.rest+ln.lift*i,a,0),e.move({turn:un.first*n+un.second*r,squash:fn.beat*i+fn.grin*o,ground:"plant"})}});z();var Gi=.148,Ue={x:-.043,turn:-5.1,scale:1.054},Rt={x:-.037,y:.009,turn:-3.6,squash:.024,scale:.032},pn={rest:.42,extra:.31},zi=.013,vt={yaw:-4.5,lean:-3.5,pitch:1,breath:.95,roll:1.5},hn=D({id:"listen",duration:4.8,morph:.26,poster:.55,pose(t,e){let o=.74*e.bump(.04,.142,.22,.38)+e.bump(.43,.48,.65,.78)+.61*e.bump(.79,.836,.86,.98),n=T(o,e.level??0,e.input),r=e.wave(0,2);e.aim(vt.yaw+vt.lean*n,vt.pitch+vt.breath*r,.96,vt.roll),e.liftEyes(pn.rest+pn.extra*n),e.move({x:Ue.x+Rt.x*n,y:Rt.y*n,turn:Ue.turn+Rt.turn*n,squash:Rt.squash*n-zi*r,scale:Ue.scale+Rt.scale*n}),e.shut(e.blink(1.94,Gi)*(1-n))}});var qe={anticipation:4,dip:-22,settle:3},Hi=2.1,oe={dip:.114,focus:.013,anticipation:-.013,settle:-.019},mn=D({id:"nod",duration:.62,morph:.235,handoffLimit:.48,poster:.38,loop:!1,takeover:.12,pose(t,e){let o=e.bump(.083,.351,.412,.79),n=e.bump(.016,.32,.37,.74),r=e.bump(0,.105,.105,.21),i=e.bump(.611,.786,.786,1);e.aim(e.gaze.yaw,e.gaze.pitch+qe.anticipation*r+qe.dip*n+qe.settle*i);let c=e.expression==="focus"?oe.focus*e.bump(.11,.33,.4,.58):0,a=e.expression==="smile"?Hi*e.bump(.06,.32,.5,.91):0;e.expression==="drowsy"&&e.shut(.76*e.bump(.08,.36,.45,.73));let u=oe.dip*o+c+oe.anticipation*r+oe.settle*i;e.move({turn:a,squash:u,ground:"plant"})}});var ne={yaw:25,curiousYaw:28,pitch:16,roll:-3},Mt={x:-.065,y:.112,turn:-3,squash:.102,shrink:.05},re={x:.179,y:-.053,turn:9.4,squash:-.019},Ui=.49,Cn=D({id:"peek",duration:1.46,morph:.24,poster:.48,loop:!1,direction:"same",takeover:.66,protectBlink:{until:.55},pose(t,e){let o=e.bump(0,.19,.25,.6),n=e.bump(.235,.501,.659,.98),r=e.bump(.303,.551,.697,1),i=e.bump(.044,.154,.2,.297),c=e.bump(.061,.171,.34,.477),a=e.bump(.169,.335,.692,.916),u=e.direction,l=e.expression==="curious",s=l?0:e.expression==="unsure"?1:+(u>0);e.shut(i,s,"peek"),e.shut(c,1-s,"peek"),e.aim((l?ne.curiousYaw:ne.yaw)*u,ne.pitch,a,ne.roll*u),e.move({x:(Mt.x*o+re.x*n)*u,y:Mt.y*o+re.y*n,turn:(Mt.turn*o+re.turn*r)*u,squash:Mt.squash*o+re.squash*n,scale:1-Mt.shrink*o,ground:Ui})}});z();var qi=.023,ie={yaw:19,pitch:-3,concern:-6,centering:.72},Be={x:.082,turn:5.25,squash:.024};function En(t){return lt(t,0,.154,.154,.3)-.87*lt(t,.195,.37,.37,.508)+.51*lt(t,.366,.553,.553,.715)-.26*lt(t,.563,.748,.748,.95)}var yn=D({id:"shake",duration:.96,morph:.27,poster:.155,loop:!1,direction:"same",takeover:.46,pose(t,e){let o=e.direction*En(t),n=qi*Math.sin(Math.PI*t),r=e.direction*En(t+n),i=e.bump(0,.14,.77,1);e.aim(e.gaze.yaw*(1-ie.centering*i)+ie.yaw*r*e.gain,e.gaze.pitch+ie.pitch*i+(e.expression==="concern"?ie.concern*i:0),1,e.gaze.roll*(e.expression==="firm"?1-i:1)),e.move({x:Be.x*o,turn:Be.turn*o,squash:Be.squash*i,ground:"plant"})}});U();z();var An=.415,Ve={yaw:-4,pitch:-13,roll:1},Xe={x:-.044,turn:-9.5,squash:.142},Ye={pitch:1.5,turn:1.4,squash:.059},gn=D({id:"sleep",duration:4.4,morph:.46,poster:.2,allowActions:!1,pose(t,e){let o=G(t,0,An)-G(t,An,1),n=Math.sin(K*t);e.rest(),e.aim(Ve.yaw,Ve.pitch+Ye.pitch*o,1,Ve.roll),e.move({x:Xe.x,turn:Xe.turn+Ye.turn*n,squash:Xe.squash-Ye.squash*o,ground:1})}});z();var Bi=.196,Vi=.18,Xi=6.4,Yi=2,We={yaw:2.2,pitch:4,lift:.21},Ke={yaw:-1.5,pitch:-2.6,lift:.09},xn={turn:.46,scale:.009},se={x:.032,turn:1.55,squash:-.009,scale:.017},ce={x:.008,turn:.42,squash:-.005,scale:.012},Tn=D({id:"speak",duration:5.2,morph:.32,poster:.18,pose(t,e){let o=e.level??0,n=T(e.bump(0,.138,.188,.417),o,e.input),r=(1-e.input)*e.bump(.456,.612,.708,.963);e.aim(We.yaw*n+Ke.yaw*r,Yi+We.pitch*n+Ke.pitch*r,.94,0),e.liftEyes(We.lift*n+Ke.lift*r);let i=e.blink(2.28,Bi),c=(1-o)*e.blink(4.02,Vi,Xi);e.shut(T(i,c,e.input));let a=T(e.bump(0,.13,.81,1),o,e.input),u=T(e.bump(.016,.166,.21,.455),o,e.input),l=(1-e.input)*e.bump(.472,.648,.721,.974);e.move({x:se.x*u+ce.x*l,turn:xn.turn*a+se.turn*u+ce.turn*l,squash:se.squash*u+ce.squash*l,scale:1+xn.scale*a+se.scale*u+ce.scale*l,ground:1})}});z();var je={yaw:8,pitch:6,roll:1},ae={narrow:.27,height:.204,widen:.28,gap:.028},Sn={y:.014,squash:.02},Pt={x:-.148,y:-.153,turn:-7.8,squash:-.049,shrink:.077},le={x:.015,y:.027,turn:1.1,squash:.024},_n=D({id:"startle",duration:.7,morph:.29,poster:.29,loop:!1,takeover:.76,protectBlink:{until:.62},pose(t,e){let o=e.bump(0,.077,.077,.163),n=e.bump(.048,.232,.406,.877),r=e.bump(.012,.158,.507,.961),i=e.bump(.64,.81,.81,1);e.aim(je.yaw,je.pitch,.63*r,je.roll),e.expression==="smile"?e.changeEyes(c=>({...c,bend:(c.bend??0)*(1-r),width:c.width*(1-ae.narrow*r),height:c.height+ae.height*r,oval:T(c.oval??0,1,r)})):e.liftEyes(.99*r,ae.widen),e.move({x:Pt.x*n+le.x*i,y:Pt.y*n+Sn.y*o+le.y*i,turn:Pt.turn*n+le.turn*i,squash:Sn.squash*o+Pt.squash*n+le.squash*i,scale:1-Pt.shrink*n,ground:0}),e.expression==="surprise"&&(e.gap+=ae.gap*e.bump(.087,.18,.42,.75))}});var wn={lift:11,dip:-7},Wi=-.084,Ze={coil:2.3,bend:-8.6,sigh:1.8},$e={coil:.071,reach:-.124,sigh:.043},bn=D({id:"stretch",duration:1.96,morph:.28,poster:.53,loop:!1,takeover:.86,protectBlink:{until:.83},pose(t,e){let o=e.bump(0,.135,.135,.311),n=e.bump(.148,.442,.572,.827),r=e.bump(.307,.583,.616,.88),i=e.bump(.677,.814,.82,1),c=e.bump(.037,.213,.627,.825);e.shut(c,-1,"reach"),e.aim(0,wn.lift,c,0),e.expression==="drowsy"&&e.aim(e.gaze.yaw,e.gaze.pitch+wn.dip*e.bump(.71,.806,.832,1)),e.move({x:Wi*r,turn:Ze.coil*o+Ze.bend*r+Ze.sigh*i,squash:$e.coil*o+$e.reach*n+$e.sigh*i,ground:"plant"})}});var Ki=.172,ji=.163,dt={yaw:-21,sweep:40,pitch:24,rise:3,dip:6,roll:-3,twist:6},Et={x:-.05,travel:.094,y:-.036,turn:-6.2,sweep:13.4,squash:-.012},In=D({id:"think",duration:5.6,morph:.32,poster:.57,pose(t,e){let o=e.bump(.31,.394,.675,.797),n=e.bump(.325,.459,.691,.867),r=e.bump(.47,.61,.69,.755),i=e.wave(.05,2);e.aim(dt.yaw+dt.sweep*o,dt.pitch+dt.rise*i-dt.dip*r,.94,dt.roll+dt.twist*o),e.move({x:Et.x+Et.travel*n,y:Et.y*i,turn:Et.turn+Et.sweep*n,squash:Et.squash*i}),e.shut(e.blink(1.69,Ki)+e.blink(4.34,ji))}});var Ot={yaw:-3,pitch:4.8,curiousPitch:9.2,roll:-3.2,lift:.054},Dt={x:.104,y:.018,turn:13,squash:.021,ground:.28},Ln=D({id:"tilt",duration:1.08,morph:.27,poster:.47,loop:!1,takeover:.2,pose(t,e){let o=e.bump(.1,.338,.638,.965)-.107*e.bump(0,.104,.104,.212)-.05*e.bump(.771,.889,.889,1),n=e.bump(0,.187,.731,1),r=e.expression==="curious"?Ot.curiousPitch:Ot.pitch;if(e.aim(e.gaze.yaw+Ot.yaw*n,e.gaze.pitch+r*n,1,e.gaze.roll+Ot.roll*o),e.move({x:Dt.x*o,y:Dt.y*o,turn:Dt.turn*o,squash:Dt.squash*o,ground:Dt.ground}),e.expression==="unsure"){let i=Ot.lift*e.bump(.08,.27,.56,.94);e.changeEyes((c,a)=>a===0?{...c,dy:(c.dy??0)-i}:c)}}});var kt={x:.018,y:-.017,turn:3.6,rebound:.52,squash:.012},Nn=D({id:"wink",duration:.48,morph:.18,poster:.35,loop:!1,takeover:0,protectBlink:{until:1,tail:.12},pose(t,e){let o=e.bump(.063,.263,.45,.76),n=e.bump(.008,.339,.466,.973),r=e.bump(.7,.837,.837,1),i=e.expression==="unsure"?-1:1;e.shut(o,+(i>0),"wink"),e.move({x:i*kt.x*n,y:kt.y*n,turn:i*(kt.turn*n-kt.rebound*r),squash:kt.squash*o})}});z();var Zi=.145,ue={yaw:-18,sweep:36,pitch:-13,drop:8},Qe={x:-.032,turn:-1.8,squash:.047},fe={x:.075,y:.011,turn:3.9,squash:.022},Rn=D({id:"work",duration:3.2,morph:.36,poster:.315,pose(t,e){let o=.54*G(t,.085,.165)+.46*G(t,.241,.321)-G(t,.376,.444),n=.63*G(t,.524,.594)+.29*G(t,.684,.747)-.92*G(t,.809,.886),r=e.bump(.38,.457,.783,.864),i=e.bump(.109,.35,.36,.526)+e.bump(.53,.756,.8,.967);e.aim(ue.yaw+ue.sweep*(o+n),ue.pitch-ue.drop*r,.96,0),e.move({x:Qe.x+fe.x*i,y:fe.y*r,turn:Qe.turn+fe.turn*i,squash:Qe.squash+fe.squash*r,ground:1}),e.shut(e.blink(2.96,Zi))}});var vn=[an,hn,In,Rn,Tn,gn],Mn=[mn,yn,Ln,on,_n,sn,dn,Nn,Cn,bn],d1=Object.freeze(vn.map(({id:t,duration:e,posterFor:o,follow:n})=>Object.freeze({id:t,duration:e,poster:o(),follow:n}))),p1=Object.freeze(Mn.map(({id:t,duration:e,posterFor:o,durationFor:n})=>Object.freeze({id:t,duration:e,posterFor:o,durationFor:n}))),Pn="idle",$i=st(Mn),Qi=st(vn);function On(t){let e=typeof t=="string"?Qi(t):Fe(t,"state");if(!e)throw new TypeError("Expected a behavior or built-in state ID");return e}function yt(t,e){if(e!==void 0&&e!=="left"&&e!=="right")throw new TypeError("Expected left or right");let o=typeof t=="string"?$i(t):Fe(t,"action");if(!o)throw new TypeError("Expected a gesture or built-in action ID");return o}U();z();var ut=3.05/2-.065,Ji=10,Dn=ct.map(t=>[Math.cos(t),Math.sin(t)]);function kn(t,e,o){let{radii:n,zoom:r,shiftY:i}=t,{turn:c,squash:a,scale:u,ground:l}=e;if(a<=-1||u<=0||!Object.values(e).every(Number.isFinite))throw new RangeError("Expected a finite pose with positive body dimensions");let s=e.x+((o==null?void 0:o.x)??0),f=j(c)+((o==null?void 0:o.roll)??0),p=Math.cos(f),d=Math.sin(f),h=u*r,C=e.y+i+((o==null?void 0:o.y)??0);function E(_){let L=h*_,M=h/_,N=0,x=0,I=0,b=0,v=0;for(let H=0;H<n.length;H++){let q=n[H],V=q*Dn[H][0]*L,y=q*Dn[H][1],A=y*M,O=V*p-A*d,k=V*d+A*p;N=Math.min(N,O),x=Math.max(x,O),I=Math.min(I,k),b=Math.max(b,k),v=Math.max(v,y)}v*=r;let P=C+(v-b)*l;return{left:N,right:x,low:I,high:b,lift:P,scaleX:L,scaleY:M,foot:v}}function g(_){return a<0?Math.max(_.high+_.lift,-_.low-_.lift)>ut:Math.max(_.right+s,-_.left-s)>ut}let m=E(1+a);if(a!==0&&g(m)){let _=1,L=1+a;for(let M=0;M<Ji;M++){let N=(_+L)/2;g(E(N))?L=N:_=N}m=E(_)}let w=Math.max(m.right-m.left,m.high-m.low);if(w>2*ut){let _=2*ut/w;m.left*=_,m.right*=_,m.low*=_,m.high*=_,m.scaleX*=_,m.scaleY*=_,m.lift=C+(m.foot-m.high)*l}return{...m,roll:f,x:at(s,-ut-m.left,ut-m.right),y:at(m.lift,-ut-m.low,ut-m.high)}}function Fn(t,e,o){let n=kn(t,e,o);return n.y-t.shiftY-((o==null?void 0:o.y)??0)+(n.high-n.foot)}function Gn(t,e,o){let{x:n,y:r,scaleX:i,scaleY:c,roll:a}=kn(t,e,o);return{x:n,y:r,scaleX:i,scaleY:c,roll:a}}z();z();var ts=26,es=11,os=.75;function zn(t,e,o){let n=e?ts:es,r=o===void 0?void 0:t,i=o,c=t,a=0,u=0,l=0;function s(d){let h=i??0,C=n*Math.max(0,d-c);if(C===0)return[a,u,l];let E=Math.exp(-C);if(E===0)return[h,h,h];let g=a-h,m=u-h;return[h+g*E,h+(m+g*C)*E,h+(l-h+(m+g*C/2)*C)*E]}function f(d,h){d!==i&&(d!==void 0&&(r??(r=h)),[a,u,l]=s(h),d===void 0&&(a=l,u=l),i=d,c=h)}function p(d){if(r===void 0)return{};let h=Math.min(os,r-t),C=h<=0?1:G(d-r,0,h);return C===0?{}:{level:s(d)[2],input:C}}return{at:p,set:f}}var Hn=1e-9;function to(t,e,o,n){let r=e+t.morph,i=zn(e,t.id==="speak",n),c=[];function a(s,f=s){c=c.filter(d=>d.until+t.duration>=s);let p=c.at(-1);p&&p.until>=s?p.until=f:f>s&&c.push({from:s,until:f})}function u(s,f,p=i.at(s)){return t.pose(s-e,{...f,idleOffset:o,...p,suppressBlink(d){let h=s+d;return c.some(({from:C,until:E})=>h>=C-Hn&&h<=E+Hn)}})}function l(s){a(s);let f=i.at(s);return{pose:(p,d)=>u(p,d,f),protect:a}}return{state:t,startedAt:e,morphEnd:r,voiceAt:i.at,setLevel:i.set,pose:u,protect:a,leave:l}}z();z();var ns=2,de=[],rs=1e-5,is=1e-6,ss=1e-8,cs=.999,as=.91,ls=2.15,us=10,fs=4/3*Math.tan(Math.PI/8),Un=4/3*Math.tan(Math.PI/16);function ds(t,e){function o(r,i){return{x:t*(Math.sin(r)+i*Un*Math.cos(r)),y:e*(-Math.cos(r)+i*Un*Math.sin(r))}}let n=[o(0,0)];for(let r=0;r<8;r++){let i=r*Math.PI/4,c=i+Math.PI/4;n.push(o(i,1),o(c,-1),o(c,0))}return n}function ps({width:t,height:e,bend:o=0,oval:n=0}){if(Math.abs(t-e)<rs||n>cs)return ds(t/2,e/2);let r=e>t,i=Math.max(t,e),c=Math.min(t,e)/2,a=Math.max(is,(i/2-c)*(1-n)),u=i/(2*(a+c)),l=r?0:Math.min(a*as,a**2/(ls*c)),s=at(o,-l,l),f=2*Math.atan(s/a),p=Math.sin(f),d=Math.cos(f),h=4/3*Math.tan(f/4),C=Math.abs(s)<ss?a/3:h*(a**2+s**2)/(2*s),E=C+h*c,g=C-h*c;function m(M,N){return{x:a+M*d+N*p,y:s/2+M*p-N*d}}let w=c*fs,_=[{x:0,y:-s/2-c},{x:E,y:-s/2-c},m(-E,c),m(0,c),m(w,c),m(c,w),m(c,0),m(c,-w),m(w,-c),m(0,-c),m(-g,-c),{x:g,y:-s/2+c},{x:0,y:-s/2+c}],L=_.slice(0,-1).reverse().map(({x:M,y:N})=>({x:-M,y:N}));return[..._,...L].map(({x:M,y:N})=>r?{x:-N,y:M*u}:{x:M*u,y:N})}function qn(t){let{width:e,height:o,bend:n=0,oval:r=0}=t;for(let c of de)if(c.width===e&&c.height===o&&c.bend===n&&c.oval===r)return c.points;let i=Kt(ps(t),us);return de.length===ns&&de.shift(),de.push({width:e,height:o,bend:n,oval:r,points:i}),i}var Ft=.68,Bn=1-Ft,eo=.964,Vn=.265,hs=.18,ms=1-1e-10;function Cs(t,e){let{yaw:o,pitch:n,roll:r}=t.gaze,i=Math.sin(j(o)),c=Math.cos(j(o)),a=Math.sin(j(n)),u=Math.cos(j(n)),l=Math.sin(j(r)),s=Math.cos(j(r)),f=c*s+i*a*l,p=u*l,d=(i*a*s-c*l)*Ft,h=Ft*u*s+Bn,{gap:C}=t;function E(L,M){let N=Ft*(f*eo-M*i*u*Vn)+Bn*eo,x=Ft*(p*eo+M*a*Vn),I=Math.cos(j(L.tilt)),b=Math.sin(j(L.tilt)),v=N*I+d*b,P=x*I+h*b,H=(d*I-N*b)*L.open,q=(h*I-x*b)*L.open,V=-1/0;if(!Number.isFinite(v+P+H+q))throw new RangeError("Eye transform must be finite");let y=qn(L).map(({x:A,y:O})=>{let k=v*A+H*O;return V=Math.max(V,-M*k),{x:k,y:P*A+q*O}});return{width:L.width,height:L.height,matrix:[v,P,H,q],points:y,inner:V,y:(L.dy??0)+M*C*p/2}}let g=E(t.eyes[0],-1),m=E(t.eyes[1],1),w=Math.max(f*C,g.inner+m.inner+hs)/2;return{eyes:[{...g,x:-w},{...m,x:w}],dx:i*u*e.travel[0],dy:-a*e.travel[1]}}function Xn(t,e){let{eyes:o,dx:n,dy:r}=Cs(t,e),{faceY:i,safeRadii:c}=e,a=1;for(let u of o)for(let l of u.points){let s=n+u.x+l.x,f=i+r+u.y+l.y;if(!Number.isFinite(s)||!Number.isFinite(f))throw new RangeError("Eye coordinates must be finite");let p=Math.atan2(f,s),d=Math.min(bt(c,p),bt(e.radii,p));if(d<=0)return[];let h=Math.hypot(s,f);h>0&&(a=Math.min(a,d*ms/h))}return a>0?o.map(u=>{let l=(n+u.x)*a,s=(i+r+u.y)*a,[f,p,d,h]=u.matrix;return{x:l,y:s,width:u.width,height:u.height,matrix:[f*a,p*a,d*a,h*a],points:u.points.map(C=>({x:l+a*C.x,y:s+a*C.y}))}}):[]}z();function pe(t,e){let{gaze:o}=t;return n=>({...t,gaze:{yaw:o.yaw+(n.yaw-e.yaw),pitch:o.pitch+(n.pitch-e.pitch),roll:o.roll+(n.roll-e.roll)}})}function he(t,e,o){if(o===0)return t;if(o===1)return e;let n=t.stance,r=e.stance;return{...wo(t,e,o),stance:{x:T(n.x,r.x,o),y:T(n.y,r.y,o),turn:T(n.turn,r.turn,o),squash:T(n.squash,r.squash,o),scale:T(n.scale,r.scale,o),ground:T(n.ground,r.ground,o)}}}function Yn(t,e,o,n){let r=Gn(e,t.stance,n);if(!Object.values(r).every(Number.isFinite))throw new RangeError("Body transform must be finite");let i=o===void 0?t:_e(t,o*Math.sqrt(r.scaleX*r.scaleY));return{transform:r,body:{radii:e.radii},eyes:Xn(i,e)}}U();z();function oo(t,e,o){let n=e+_t;return o?1-(1-wt(t,e,n))**3:G(t,e,n)}function no(t,e){let o=t,n=t,r,i=!1;function c(l){return r!==void 0&&l<r+_t}function a(l){return r===void 0||!c(l)?n:e(o,n,oo(l,r,i))}function u(l,s){l!==n&&(o=s===void 0?l:a(s),i=s!==void 0&&c(s),n=l,r=s)}return{at:a,redirect:u}}function ro(t){let{shape:e,face:o,idleOffset:n=0}=t,r=no(e,Bo),i=no(o.gaze,Se),c=o,a,u=Qt,l=0,s,f=to(t.state,t.now??0,n),p,d;function h(y){return y<f.morphEnd?p:void 0}function C(y){return!!y&&"snapshot"in y&&y.hasGesture}function E(y){return d&&(d.audioTime??y)<d.startedAt+d.duration?d:void 0}function g(y){return a&&y<a.start+_t?a:void 0}function m(y,A=c){return{character:A,eyes:A.eyes,gap:A.gap,gaze:i.at(y),look:u}}function w(y,A,O,k=f.voiceAt(y)){let S=m(y,A),R=f.pose(y,S,k);if(!O)return R;let F="snapshot"in O?O.snapshot(R.gaze):O.pose(y,S);return he(F,R,G(y,f.startedAt,f.morphEnd))}function _(y,A,O=f.voiceAt(y)){let k=w(y,c,A,O),S=g(y);if(!S)return k;let{from:R}=S,F=typeof R=="function",B=F?R(k.gaze):w(y,R,A,O);return he(B,k,oo(y,S.start,F))}function L(y){let A=f.voiceAt(y);return{base:_(y,h(y),A),voice:A,silhouette:r.at(y)}}function M(y,{base:A,voice:O,silhouette:k}=L(y)){let S=E(y);if(!S)return A;let{clip:R,duration:F,interrupted:B,direction:ht}=S,$=(S.audioTime??y)-S.startedAt,tt=$/F,St=R.pose(tt*R.duration,{...A,footOffset:()=>Fn(k,A.stance,s),look:u,direction:ht,character:S.character,...O});if(B&&$<B.duration){let ft=wt($,0,B.duration);return he(B.pose(A.gaze),St,ft*ft*(3-2*ft))}return St}function N(y,A){if(!y.direction)return 1;if(A)return A==="left"?-1:1;if(f.state.follow&&l!==0)return l<0?-1:1}function x(y,A,O,k){if(!f.state.allowActions)return;let S=E(A);if(f.state.id==="speak"&&y.id==="nod"&&(S==null?void 0:S.clip)===y)return;let R=y.durationFor(c);if(!Number.isFinite(R)||R<=0)throw new RangeError("Invalid action duration");let F=h(A),B=C(F),ht=y.morph>0&&(B||!!S),$=N(y,O),tt,St;if(!$||ht){tt=L(A);let xo=M(A,tt),To=xo.gaze.yaw<0,Br=y.direction==="opposite"?!To:To;if($??($=Br?-1:1),B&&(tt.base=_(A,void 0,tt.voice)),ht){let Vr=B?f.morphEnd-A:0;St={pose:pe(xo,tt.base.gaze),duration:Math.min(Math.max(y.morph,Vr),R*y.handoffLimit)}}}B&&(p=void 0);let ft=y.protectBlink,go=ft?A+R*ft.until+(ft.tail??0):A;return f.protect(A,go),F&&"protect"in F&&F.protect(A,go),d={clip:y,duration:R,direction:$,character:c,interrupted:St,startedAt:(k==null?void 0:k.start)??A,audioTime:k==null?void 0:k.time},tt}function I(y,A,O){if((d==null?void 0:d.audioTime)!==void 0)if(A===void 0){let k=d.audioTime-d.startedAt;d={...d,startedAt:y-k,audioTime:void 0}}else A<d.audioTime?d=void 0:d.audioTime=A;A!==void 0&&O!==void 0&&!E(y)&&x(yt("nod"),y,void 0,{start:O,time:A})}function b(y,A,O){var F;let k=to(y,A,n,O),S=h(A),R=E(A);if(R||S||typeof((F=g(A))==null?void 0:F.from)=="function"){let B=y.morph>0?M(A):void 0;p=B&&{snapshot:pe(B,k.pose(A,m(A)).gaze),hasGesture:!!R||C(S)},a=void 0}else p=y.morph>0?f.leave(A):void 0;d=void 0,f=k}function v(y,A=y.mix>0?y.yaw:0,O){u=y,l=A,s=O}function P(y,A){y!==c&&(Wt(c,y)||(a=A===void 0?void 0:{start:A,from:H(y,A)}),Yt(c.gaze,y.gaze)||i.redirect(y.gaze,A),c=y)}function H(y,A){if(!g(A))return c;let O=h(A);return pe(_(A,O),w(A,y,O).gaze)}function q(y,A){f.setLevel(y,A)}function V(y,A,O,k){let S=(O&&x(O,y,k))??L(y);return Yn(M(y,S),S.silhouette,A,s)}return{syncAccent:I,setState:b,play:x,setShape:r.redirect,setFace:P,setLook:v,setLevel:q,sample:V}}U();me();U();var Kn=`#version 300 es
+precision highp float;
+
+const int RADIAL_SAMPLES = ${X};
+const float TAU = ${K};
+const float ANTIALIAS_HALF_WIDTH = 0.69;
+const float MIN_PIXEL_WIDTH = 1e-6;
+const float ANGLE_EPSILON = 1e-8;
+
+in vec2 p;
+uniform vec4 radii[RADIAL_SAMPLES / 4];
+uniform vec3 ink;
+out vec4 result;
+
+float coverage(float distanceToEdge) {
+  vec2 gradient = vec2(dFdx(distanceToEdge), dFdy(distanceToEdge));
+  float w = ANTIALIAS_HALF_WIDTH * max(length(gradient), MIN_PIXEL_WIDTH);
+  return 1.0 - smoothstep(-w, w, distanceToEdge);
+}
+
+float sampleAt(int index) {
+  int wrapped = index & (RADIAL_SAMPLES - 1);
+  return radii[wrapped >> 2][wrapped & 3];
+}
+
+float radiusAt(vec2 v) {
+  float sampleIndex = atan(v.y, v.x + ANGLE_EPSILON) * (float(RADIAL_SAMPLES) / TAU);
+  int i = int(floor(sampleIndex));
+  float t = fract(sampleIndex);
+  float a = sampleAt(i - 1);
+  float b = sampleAt(i);
+  float c = sampleAt(i + 1);
+  float d = sampleAt(i + 2);
+
+  float m0 = 0.5 * (c - a);
+  float m1 = 0.5 * (d - b);
+  float quadratic = 3.0 * (c - b) - 2.0 * m0 - m1;
+  float cubic = 2.0 * (b - c) + m0 + m1;
+  return b + t * (m0 + t * (quadratic + t * cubic));
+}
+
+void main() {
+  float mask = coverage(length(p) - radiusAt(p));
+  result = vec4(ink, 1.0) * mask;
+}
+`;Ce();var ys=1.125;function jn(t,e){let o,{place:n,path:r,drawPath:i}=e;function c(a,u,l){let{transform:s,eyes:f,body:{radii:p}}=a,d=mt*u/Math.min(s.scaleX,s.scaleY);function h(){l&&t.bindVertexArray(null)}return{body(C){l==null||l(),o??(o=At(t,gt,Kn));let E=o,g=Math.max(...p)*ys+d;n(E,s,u),E.set("bounds",0,0,g,g),E.setArray("radii",p,4),E.set("ink",...C),t.drawArrays(t.TRIANGLE_STRIP,0,4),h()},eyes(C){if(f.length){l==null||l(),n(r,s,u);for(let E of f)i(E.points,C,d);h()}}}}return{prepare:c,dispose:()=>o==null?void 0:o.dispose()}}var As=Symbol("material");function Gt(t){return t[As]}function Zn(t,e){let o=jn(t,e);return{drawBody(n,r,i){let c=o.prepare(n,i);c.body(r.body),c.eyes(r.eyes)},dispose:o.dispose}}var co="flat",Ee={type:co},so={flat:Ee,plush:{type:"plush",brush:!1},sticker:{type:"sticker"},matrix:{type:"matrix"}},Ps={type:"plush",brush:!0},Os={plush:()=>Promise.resolve().then(()=>(Qn(),$n)).then(t=>t.createPlush),sticker:()=>Promise.resolve().then(()=>(fr(),ur)).then(t=>t.createSticker),matrix:()=>Promise.resolve().then(()=>(pr(),dr)).then(t=>t.createMatrix)},hr=new Map;function mr(t){if(typeof t=="string")return Object.hasOwn(so,t)?so[t]:void 0;if((t==null?void 0:t.type)==="custom"&&typeof Gt(t)=="function")return t;if((t==null?void 0:t.type)==="plush"){if(J(t,["type","brush"],"plush"),t.brush!==void 0&&typeof t.brush!="boolean")throw new TypeError("Expected a boolean for plush.brush");return t.brush?Ps:so.plush}}function ao(t){return t.type==="custom"?t.contact:t.type==="plush"&&t.brush}function Cr(t){if(t.type==="custom")return Gt(t);let{type:e}=t;return e==="flat"?Zn:hr.get(e)??Os[e]().then(o=>(hr.set(e,o),o))}function Er(t,e){if(t===e)return!0;if(t.type!=="custom"||e.type!=="custom"||Gt(t)!==Gt(e))return!1;let o=t.options,n=e.options;return Object.keys(o).every(r=>Object.is(Reflect.get(o,r),Reflect.get(n,r)))}var Ds=yt("nod"),ks=1/30;function yr(t,e){J(t,["time","accents","ended"],"speech");let{time:o,accents:n,ended:r=!1}=t;if(it(o,"speech time",0),typeof r!="boolean")throw new TypeError("Expected a boolean speech end flag");if(!Array.isArray(n))throw new TypeError("Expected an array of accent times");if(n!==(e==null?void 0:e.accents)){let i=0;for(let c of n)i=it(c,"accent time",i)}return{time:o,accents:n,ended:r}}function Ar(t,e,o){if(!t||t.ended)return;let{accents:n}=t,r=o&&t.time>=o.time-ks,i=r?Math.max(o.time,t.time):t.time,c=r?o.consumed:-1,a=Ds.posterFor(e),u=0,l=n.length;for(;u<l;){let f=Math.floor((u+l)/2),p=n[f];p<i||p<=c?u=f+1:l=f}let s=n[u];if(s!==void 0&&s-a<=i){let f=s-a,p=o&&o.time<=f?f:i;return{time:i,consumed:s,start:p}}return{time:i,consumed:c,start:void 0}}var Fs=Object.keys({state:!0,shape:!0,expression:!0,view:!0,theme:!0,color:!0,material:!0,size:!0,paused:!0,follow:!0,level:!0,speech:!0,onMaterialError:!0,onRenderStatus:!0}),Gs=320;function zs(t,e){let{state:o=Pn,shape:n=jo,expression:r=be,material:i=co,theme:c="light",color:a,size:u=Gs,paused:l=!1,follow:s=!1,view:f="auto"}=t;if(c!=="light"&&c!=="dark")throw new TypeError("Expected a light or dark theme");if(typeof l!="boolean"||typeof s!="boolean")throw new TypeError("Expected boolean paused and follow options");it(u,"size",Number.MIN_VALUE);let p=Zo(n),d=vo(r),h=mr(i);if(!d)throw new TypeError("Invalid expression");if(!h)throw new TypeError("Invalid material");let C=Pe(a===void 0?p.color:a,c);if(!C)throw new TypeError("Invalid color");let E=Mo(d,f),g=e&&Yt(e.face.gaze,E.gaze)&&Wt(e.face,E);return{state:On(o),shape:p.shape,face:g?e.face:E,material:e&&Er(e.material,h)?e.material:h,colors:e&&Wo(e.colors,C)?e.colors:C,size:u,paused:l,follow:s}}function ye(t,e){J(t,Fs,"avatar");let{level:o,speech:n,onRenderStatus:r,onMaterialError:i}=t;if(r!==void 0&&typeof r!="function")throw new TypeError("Expected an onRenderStatus function");if(i!==void 0&&typeof i!="function")throw new TypeError("Expected an onMaterialError function");return o!==void 0&&it(o,"level",0,1),{scene:zs(t,e==null?void 0:e.scene),level:o,speech:n===void 0?void 0:yr(n,e==null?void 0:e.speech),onRenderStatus:r,onMaterialError:i}}function gr(t,e){return t.paused&&e.paused&&t.state===e.state&&t.face===e.face&&t.shape===e.shape&&t.colors===e.colors&&t.material===e.material&&t.size===e.size}var Us={},Tr,Hs=(Tr=Us.env)==null?void 0:Tr.DEV,xr=new Set;function lo(t){Hs&&!xr.has(t)&&(xr.add(t),console.warn(`[Bloub] ${t}`))}function Ae(t,e,o){return t.width===e&&t.height===o?!1:(t.width=e,t.height=o,!0)}U();U();me();U();var qs=`#version 300 es
+precision highp float;
+
+const int MAX_PATH_POINTS = ${et};
+const float ANTIALIAS_HALF_WIDTH = 0.69;
+const float MIN_PIXEL_WIDTH = 1e-6;
+const float MIN_NORMAL_LENGTH = 1e-6;
+const float MIN_EDGE_SQUARED = 1e-12;
+const float MAX_DISTANCE_SQUARED = 1e8;
+
+in vec2 p;
+uniform vec2 points[MAX_PATH_POINTS];
+uniform float count;
+uniform vec3 tint;
+out vec4 result;
+
+float distanceToPath(vec2 position, out vec2 normal) {
+  bool inside = false;
+  int n = int(count);
+  vec2 a = points[n - 1];
+  float nearest = MAX_DISTANCE_SQUARED;
+  vec2 delta = vec2(0.0);
+
+  for (int i = 0; i < n; i++) {
+    vec2 b = points[i];
+    vec2 edge = b - a;
+    vec2 q = position - a;
+    float along = clamp(dot(q, edge) / max(dot(edge, edge), MIN_EDGE_SQUARED), 0.0, 1.0);
+    vec2 offset = q - edge * along;
+    float squared = dot(offset, offset);
+    if (squared < nearest) {
+      nearest = squared;
+      delta = offset;
+    }
+
+    if ((a.y > position.y) != (b.y > position.y) && q.x < edge.x * q.y / edge.y) {
+      inside = !inside;
+    }
+    a = b;
+  }
+
+  float dist = sqrt(nearest);
+  float signedDistance = inside ? -dist : dist;
+  normal = dist > MIN_NORMAL_LENGTH ? delta / dist : vec2(1.0, 0.0);
+  return signedDistance;
+}
+
+float distanceToPath(out vec2 normal) {
+  return distanceToPath(p, normal);
+}
+`,Sr=qs+`
+void main() {
+  vec2 normal;
+  float signedDistance = distanceToPath(normal);
+  float pixel = length(vec2(dot(normal, dFdx(p)), dot(normal, dFdy(p))));
+  float w = ANTIALIAS_HALF_WIDTH * max(pixel, MIN_PIXEL_WIDTH);
+  result = vec4(tint, 1.) * (1.0 - smoothstep(-w, w, signedDistance));
+}
+`;Ce();function _r(t){let e=t.createVertexArray();if(!e)throw new Error("Unable to allocate a vertex array");let o=new Float32Array(et*2),n;try{n=At(t,gt,Sr)}catch(l){throw t.deleteVertexArray(e),l}function r(){t.useProgram(null),t.deleteVertexArray(e),n.dispose()}function i(){t.bindVertexArray(e),t.enable(t.BLEND),t.blendEquation(t.FUNC_ADD),t.blendFunc(t.ONE,t.ONE_MINUS_SRC_ALPHA)}function c(l,{scaleX:s,scaleY:f,x:p,y:d,roll:h},C){let E=Math.cos(h),g=Math.sin(h);l.use(),l.set("model",E*s,g*s,-g*f,E*f),l.set("view",p,d,2/(C*t.drawingBufferWidth),-2/(C*t.drawingBufferHeight))}function a(l,s,f){let p=1/0,d=-1/0,h=1/0,C=-1/0;for(let g=0;g<s.length;g++){let{x:m,y:w}=s[g];o[g*2]=m,o[g*2+1]=w,p=Math.min(p,m),d=Math.max(d,m),h=Math.min(h,w),C=Math.max(C,w)}l.use(),l.set("bounds",(p+d)/2,(h+C)/2,(d-p)/2+f,(C-h)/2+f);let E=s.length===et?o:o.subarray(0,s.length*2);l.setArray("points",E,2),l.set("count",s.length)}function u(l,s,f){a(n,l,f),n.set("tint",...s),t.drawArrays(t.TRIANGLE_STRIP,0,4)}return{bind:i,dispose:r,place:c,drawPath:u,uploadPath:a,path:n}}var xt=class extends Error{constructor(e){super("Material initialization failed",{cause:e})}};function Bs(t){if(t.body.radii.length!==X)throw new RangeError("Expected "+X+" radii");for(let e of t.eyes)if(e.points.length===0||e.points.length>et)throw new RangeError("Expected 1 to "+et+" eye points")}function wr(t){let e=_r(t),o=new Map;function n(a){let{create:u,owner:l,onCleanupError:s}=a,f=o.get(u);if(!f){try{f={surface:u(t,e),owners:new Map}}catch(p){throw new xt(p)}o.set(u,f)}return f.owners.set(l,s),f.surface}function r({create:a,owner:u}){var p,d;let l=o.get(a),s=l==null?void 0:l.owners.get(u);if(!l||!s)return;l.owners.delete(u);let f=l.owners.size===0;f&&o.delete(a);try{(d=(p=l.surface).release)==null||d.call(p,u)}catch(h){s("release",h)}if(f)try{l.surface.dispose()}catch(h){s("dispose",h)}}function i(){for(let[a,u]of o)for(let l of u.owners.keys())r({create:a,owner:l});e.dispose()}function c(a,u,l){Bs(a);let s=n(l),{drawingBufferWidth:f,drawingBufferHeight:p}=t,d=3.05/Math.min(f,p);e.bind(),t.viewport(0,0,f,p),t.clear(t.COLOR_BUFFER_BIT),s.drawBody(a,u,d,l)}return{draw:c,dispose:i,release:r}}var br={alpha:!0,premultipliedAlpha:!0,depth:!1,stencil:!1,antialias:!1},uo=new WeakMap;function Ir(t,e){let o=t.canvas,n=new Map,r,i=!1;function c(C){let E=Array.from(n.keys());for(let g of E)if(n.has(g))try{g[C]()}catch(m){reportError(m)}}function a(){for(let C of n.values())C==null||C.transferFromImageBitmap(null)}function u(){i||(i=!0,queueMicrotask(()=>{i=!1,t.isContextLost()&&a()}))}function l(C){C.preventDefault();let E=r;r=void 0,E==null||E.dispose(),a(),c("onLost")}function s(){c("onRestored")}function f(C){let E=o.transferToImageBitmap();try{C.transferFromImageBitmap(E),u()}catch(g){throw E.close(),g}}function p({width:C,height:E},g,m,w,_){if(t.isContextLost())return!1;try{return Ae(o,C,E),r??(r=wr(t)),r.draw(m,w,_),t.isContextLost()?!1:(g&&f(g),!0)}catch(L){if(t.isContextLost())return!1;throw L}}function d(){n.size>0||(o.removeEventListener("webglcontextlost",l),o.removeEventListener("webglcontextrestored",s),r==null||r.dispose(),e==null||e())}function h(C,E,g){let m,w=!1,_={onLost(){m=void 0,g.onLost()},onRestored:g.onRestored};n.set(_,E);function L(){let N=m;m=void 0,N&&(r==null||r.release(N))}function M(){if(n.delete(_))try{L(),E==null||E.transferFromImageBitmap(null)}finally{d()}}return{renew(){w=!0},draw(N,x,I){if(!n.has(_))return!1;let{create:b}=I;if(!w&&(m==null?void 0:m.create)===b)return p(C,E,N,x,{...I,owner:m.owner});let v={},P=!1;try{return P=p(C,E,N,x,{...I,owner:v}),P}finally{P?(L(),m={create:b,owner:v},w=!1):r==null||r.release({create:b,owner:v})}},release:L,disconnect:M}}return o.addEventListener("webglcontextlost",l),o.addEventListener("webglcontextrestored",s),{connect:h,releaseIfIdle:d}}function Vs(t){var o;let e=t.createElement("canvas").getContext("bitmaprenderer");return((o=window.OffscreenCanvas)==null?void 0:o.prototype.transferToImageBitmap)!==void 0&&(e==null?void 0:e.transferFromImageBitmap)!==void 0}function Xs(t){let e=uo.get(t);if(e)return e;if(!Vs(t))return;let o=new OffscreenCanvas(1,1).getContext("webgl2",br);if(!o)return;let n=Ir(o,()=>{var r;uo.delete(t),(r=o.getExtension("WEBGL_lose_context"))==null||r.loseContext()});return uo.set(t,n),n}function Ys(t,e){let o=Xs(t.ownerDocument);if(o)try{let n=t.getContext("bitmaprenderer");return n?o.connect(t,n,e):void 0}finally{o.releaseIfIdle()}}function Ws(t,e){let o=t.getContext("webgl2",{...br,preserveDrawingBuffer:!0});return o?Ir(o).connect(t,null,e):void 0}function Lr(t,e){let o;try{o=Ys(t,e)}catch{}return o??Ws(t,e)}var Nr=1.7;function Rr(t){let e,o=!1,n=null,r=null,i=null;function c(f){let p=f.clientX,d=f.clientY,h=f.pointerType==="touch";if(!h&&(f.type==="pointerenter"||f.type==="pointermove")&&(n={x:p,y:d}),!o||!f.isPrimary)return;let C=(f.buttons&1)!==0;r=h&&!C?null:{x:p,y:d,pressed:C},f.type==="pointerdown"&&(i=r)}function a(f){f.pointerType!=="touch"&&(n=null),f.isPrimary&&(r=null,f.type==="pointercancel"&&(i=null))}function u(f){if(o=f,f||(r=null,i=null),e)return;e=new AbortController;let{signal:p}=e;for(let d of["pointerenter","pointermove","pointerdown","pointerup"])t.addEventListener(d,c,{signal:p});t.addEventListener("pointerleave",a,{signal:p}),t.addEventListener("pointercancel",a,{signal:p})}function l(){e==null||e.abort(),e=void 0,r=null,i=null,n=null}function s(f){let p=f?n:null,d=r!=null&&r.pressed?r:i??r;if(i=null,!p&&!d)return null;let{left:h,top:C,right:E,bottom:g,width:m,height:w}=t.getBoundingClientRect();function _({x:M,y:N}){return M>=h&&M<E&&N>=C&&N<g}let L=3.05/Math.min(m,w);return{gaze:p&&_(p)?{x:((p.x-h)/m-.5)*Nr,y:((p.y-C)/w-.5)*Nr}:null,contact:d&&_(d)?{x:(d.x-h-m/2)*L,y:(d.y-C-w/2)*L,pressed:d.pressed}:null}}return{start:u,stop:l,read:s}}z();var vr={x:0,y:0,strength:0},Ks=11,js=.001,Zs=.021,$s=.016,Qs=.079;function Js(t,e,o){if(!e&&t.strength<js)return vr;let n=1-Math.exp(-Ks*o);return{x:T(t.x,(e==null?void 0:e.x)??0,n),y:T(t.y,(e==null?void 0:e.y)??0,n),strength:T(t.strength,e?1:0,n)}}function Mr(t=0){let e=0,o,n;function r(){o=void 0}function i(a,u,l,s){let{scene:f}=a,{state:p,shape:d,face:h,paused:C,size:E}=f,g=C?0:Math.max(0,u-(o??u))/1e3;o=C?void 0:u,e+=g;let m=n;n=void 0;let w=(m==null?void 0:m.scene.state)!==p,_=(m==null?void 0:m.scene.shape)!==d||m.scene.face!==h;if(C&&w)return ro({state:p,shape:d,face:h}).sample(p.posterFor(),E);let L=(m==null?void 0:m.engine)??ro({state:p,shape:d,face:h,now:e,idleOffset:t}),M=p.id==="speak"?a.speech:void 0,N=M!=null&&M.ended?0:a.level;if(m&&w&&L.setState(p,e,N),m&&_){let q=C?void 0:e;L.setShape(d,q),L.setFace(h,q)}let x=Js((m==null?void 0:m.attention)??vr,l,g),{x:I,y:b,strength:v}=x;L.setLook($o(I,b,v),(l==null?void 0:l.x)??0,{x:Zs*I,y:$s*b,roll:Qs*I});let P=m==null?void 0:m.speech;C||(L.setLevel(N,e),P=Ar(M,h,P),(P||m!=null&&m.speech)&&L.syncAccent(e,P==null?void 0:P.time,s||P==null?void 0:P.start));let H=L.sample(e,E,s==null?void 0:s.action,s==null?void 0:s.direction);return n={engine:L,scene:f,attention:x,speech:P},H}function c(){r(),e=0,n=void 0}return{get clock(){return e},sample:i,rewind:c,suspend:r}}var Tt=new Set,fo;function Pr(t){fo=requestAnimationFrame(Pr);for(let e of Array.from(Tt))try{Tt.has(e)&&e(t)}catch(o){reportError(o)}}function Or(t){Tt.size===0&&(fo=requestAnimationFrame(Pr)),Tt.add(t);function e(){Tt.delete(t)&&Tt.size===0&&cancelAnimationFrame(fo)}return e}function Dr(t,e){let o,n,r;function i(){return r&&"create"in r?r:n}function c(s,f,p){let d=s.type==="custom"||s.type==="plush"?s:s.type;e.report({material:d,phase:f,cause:p})}function a(s,f=!1){if(f)t.renew();else if(o===s&&(n||r))return;o=s,u(s)}function u(s){if((r==null?void 0:r.settings)===s)return;if((n==null?void 0:n.settings)===s){r=void 0;return}function f(h){r={create:h,settings:s,onCleanupError:(C,E)=>c(s,C,E)}}let p=Cr(s);if(typeof p=="function"){f(p);return}let d={settings:s};r=d,p.then(h=>{r===d&&!e.destroyed&&(f(h),e.refresh())},h=>{r!==d||e.destroyed||(r=void 0,c(s,"load",h),n||(u(Ee),e.refresh()))})}function l(s,f,p,d){for(;!e.destroyed;){let h=i();if(!h)return"loading";let{settings:C}=h;try{return t.draw(s,f.colors,{...h,clock:p,size:f.size,still:f.paused,contact:ao(C)?d:null})?(h===r&&(n=h,r=void 0),"ready"):"lost"}catch(E){if(E instanceof xt?c(C,"create",E.cause):c(C,"draw",E),h===r?r=void 0:(n=void 0,t.release()),!n&&!r&&!e.destroyed){if(C.type==="flat")throw E;u(Ee)}}}}return{get drawable(){return i()!==void 0},get contact(){let s=i();return s!==void 0&&ao(s.settings)},select:a,draw:l}}var t0=4096;function po(t,e){let o=t.getBoundingClientRect(),n=o.width||e,r=o.height||e,i=t.ownerDocument.defaultView.devicePixelRatio,c=Math.min(i,t0/Math.max(n,r));return Ae(t,Math.max(1,Math.round(n*c)),Math.max(1,Math.round(r*c)))}function kr(t,e){let o=t.ownerDocument,n=o.defaultView,r=new AbortController,{signal:i}=r,c;function a(){let f=n.matchMedia(`(resolution: ${n.devicePixelRatio}dppx)`);function p(){a(),e.onResize()}f.addEventListener("change",p,{signal:i,once:!0})}let u=new n.ResizeObserver(e.onResize),l=new n.IntersectionObserver(f=>{let p=f.at(-1).isIntersecting;p!==c&&(c=p,e.onVisibilityChange())});u.observe(t),l.observe(t),o.addEventListener("visibilitychange",e.onVisibilityChange,{signal:i}),a();function s(){r.abort(),u.disconnect(),l.disconnect()}return{get visible(){return o.hidden?!1:c},disconnect:s}}var e0=1400,o0=537,ho=0;function Fr(t,e,o){let n=e;return queueMicrotask(()=>{var r;return(r=n==null?void 0:n.onRenderStatus)==null?void 0:r.call(n,"unavailable",o)}),{canvas:t,update(r){n&&(n=ye(r,n))},play(){},replay(){},destroy(){n=void 0}}}function mo(t,e={}){let o=ye(e),n=o,r=!1,i=!1,c,a=!1,u;H();try{u=Lr(t,{onLost:N,onRestored:x})}catch(S){return Fr(t,o,S)}if(!u)return Fr(t,o);let{disconnect:l}=u,s=Mr(ho/1e3);ho=(ho+o0)%e0;let f=Rr(t),p=Dr(u,{get destroyed(){return a},refresh:b,report:M}),d,h,C,E=!1;function g(){return a||E||(d==null?void 0:d.visible)===!1}function m(){let{paused:S,state:R}=n.scene;return!S&&R.allowActions}function w(){h==null||h(),h=void 0,s.suspend(),f.stop()}function _(){c=void 0,w()}function L(S,R){var F;a||S===C||(C=S,R!==void 0&&lo(String(R)),(F=o.onRenderStatus)==null||F.call(o,S,R))}function M(S){let R=o.onMaterialError;R?queueMicrotask(()=>{a||R(S)}):lo(String(S.cause))}function N(){E=!0,_(),L("lost")}function x(){E=!1,p.select(o.scene.material),b()}function I(){let{paused:S,follow:R}=o.scene;!S&&(R||p.contact)?f.start(p.contact):f.stop()}function b(){if(g())return _();if(!(d!=null&&d.visible)||!p.drawable)return w();o.scene.paused&&s.suspend(),I(),h??(h=Or(v))}function v(S){if(!t.isConnected||!(d!=null&&d.visible))return _();r=!0;try{P(S)}finally{r=!1,a?l():(i||n!==o)&&V()}}function P(S){let{scene:R}=o;R.paused&&w();let F=f.read(R.follow&&R.state.follow),B=p.contact,ht=c;c=void 0;let $;try{let tt=s.sample(o,S,(F==null?void 0:F.gaze)??null,ht);$=p.draw(tt,R,s.clock,(F==null?void 0:F.contact)??null)}catch(tt){w(),L("error",tt);return}$==="lost"?N():$==="loading"?w():$==="ready"&&!a&&(B!==p.contact&&I(),L("ready"))}function H(){let{size:S}=o.scene;t.style.width=`${S}px`,t.style.height=`${S}px`,po(t,S)}function q(S,R=!1){n=S,(R||!m())&&(c=void 0),i||(i=R),r||V()}function V(){let S=o.scene,R=i;o=n,i=!1;let{scene:F}=o;!R&&C!=="error"&&gr(S,F)||(R&&s.rewind(),F.size!==S.size&&H(),p.select(F.material,R),b())}function y(S){a||q(ye(S,n))}function A(){a||q(n,!0)}function O(S,R){!g()&&m()&&(c={action:yt(S,R),direction:R})}function k(){a||(a=!0,_(),d==null||d.disconnect(),r||l())}try{d=kr(t,{onResize(){po(t,o.scene.size)&&b()},onVisibilityChange:b}),p.select(o.scene.material),b()}catch(S){throw k(),S}return{canvas:t,update:y,replay:A,play:O,destroy:k}}try{typeof window<"u"&&"OffscreenCanvas"in window&&Object.defineProperty(window,"OffscreenCanvas",{value:void 0,configurable:!0})}catch{}var zr=new Set(["idle","think","speak","work","sleep"]),n0=new Set(["wink"]),r0=Me({name:"billio-gold",body:"#FFD21E",eyes:"#15171A",dark:{body:"#F5C518",eyes:"#15171A"}}),i0="squircle",W=null,Co="sticker",Hr=!1,Y={state:"idle",theme:"light",size:56,follow:!0,paused:!1},zt=document.hidden;function yo(){return window.BillioBloubBridge||null}function pt(t,e){let o=yo();if(o&&typeof o.onRenderStatus=="function")try{o.onRenderStatus(String(t),e?String(e):"")}catch{}}function s0(t){let e=t&&t.cause?String(t.cause):String(t||"material_error");if(Co==="sticker"&&W){Co="flat";try{W.update(ge());return}catch{}}let o=yo();if(o&&typeof o.onMaterialError=="function")try{o.onMaterialError(e)}catch{}pt("error",e)}function c0(){let t=window.innerWidth,e=window.innerHeight,o=Number.isFinite(Y.size)&&Y.size>=24?Math.round(Y.size):56;return t>0&&e>0?Math.max(24,Math.floor(Math.min(t,e,o))):o}function ge(){let t=zr.has(Y.state)?Y.state:"idle",e=Y.theme==="dark"?"dark":"light",o=c0(),n=!!Y.paused||zt,r=!n&&t==="idle"&&!!Y.follow;return{shape:i0,material:Co,color:r0,theme:e,state:t,size:o,follow:r,paused:n,onRenderStatus:(i,c)=>pt(i,c),onMaterialError:i=>s0(i)}}function Ur(){if(W)return W;let t=document.getElementById("bloub-canvas");if(!t)return pt("unavailable","missing_canvas"),null;try{return W=mo(t,ge()),W}catch(e){return pt("unavailable",e&&e.message?e.message:String(e)),null}}function Eo(t){Hr=!0,t&&typeof t=="object"&&(typeof t.state=="string"&&zr.has(t.state)&&(Y.state=t.state),(t.theme==="light"||t.theme==="dark")&&(Y.theme=t.theme),typeof t.size=="number"&&Number.isFinite(t.size)&&t.size>=24&&(Y.size=t.size),typeof t.follow=="boolean"&&(Y.follow=t.follow),typeof t.paused=="boolean"&&(Y.paused=t.paused));let e=!!W,o=Ur();if(!(!o||!e))try{o.update(ge())}catch(n){pt("error",n&&n.message?n.message:String(n))}}function qr(t){if(n0.has(t)&&!(!W||Y.paused||zt||Y.state==="sleep"))try{W.play(t)}catch{}}function Ao(){if(W){try{W.destroy()}catch{}W=null}}function xe(){if(W)try{W.update(ge())}catch(t){pt("error",t&&t.message?t.message:String(t))}}document.addEventListener("visibilitychange",()=>{zt=document.hidden,xe()});window.addEventListener("pagehide",()=>{zt=!0,xe()});window.addEventListener("pageshow",()=>{zt=document.hidden,xe()});window.addEventListener("resize",xe);window.addEventListener("beforeunload",Ao);window.addEventListener("message",t=>{let e=t&&t.data;!e||typeof e!="object"||(e.type==="update"?Eo(e.payload):e.type==="play"?qr(e.action):e.type==="destroy"&&Ao())});window.BillioBloub={apply(t){if(typeof t=="string")try{Eo(JSON.parse(t))}catch{pt("error","invalid_json")}else Eo(t)},play(t){qr(t)},destroy(){Ao()}};function Gr(){let t=yo();if(t&&typeof t.onBootReady=="function")try{t.onBootReady()}catch{}else setTimeout(()=>{!Hr&&!W&&Ur()},50)}document.readyState==="loading"?document.addEventListener("DOMContentLoaded",Gr,{once:!0}):Gr();})();
+</script>
+</body>
+</html>

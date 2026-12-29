@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.ledger
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -176,8 +177,13 @@ private fun Heading(text: String) {
 
 @Composable
 private fun Tile(icon: DisplayIcon, name: String?, active: Boolean, choose: () -> Unit, remove: (() -> Unit)? = null) {
-    Column(Modifier.padding(horizontal = 2.dp).clip(W.ControlShape)
-        .then(if (active) Modifier.border(2.dp, Ink.AccentYellow, W.ControlShape) else Modifier)
+    Column(Modifier.padding(horizontal = 2.dp)
+        .foldConcentricSelection(
+            selected = active,
+            shape = W.ControlShape,
+            idle = androidx.compose.ui.graphics.Color.Transparent,
+            compact = true
+        )
         .semantics { selected = active }
         .combinedClickable(role = Role.Button, onClick = choose, onLongClick = remove,
             onLongClickLabel = if (remove == null) null else "删除未引用图标")

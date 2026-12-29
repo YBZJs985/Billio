@@ -592,7 +592,8 @@ internal fun SubscriptionEditorSheet(
                 iconKey = picked.iconKey
                 customImageId = picked.customImageId
             },
-            onDismiss = { showIconPicker = false }
+            onDismiss = { showIconPicker = false },
+            onBack = { showIconPicker = false }
         )
     }
 

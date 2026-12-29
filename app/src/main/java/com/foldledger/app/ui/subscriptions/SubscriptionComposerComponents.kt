@@ -3,6 +3,7 @@ package com.foldledger.app.ui.subscriptions
 import com.foldledger.app.ui.components.previewPress
 import com.foldledger.app.ui.components.neutralControl
 import com.foldledger.app.ui.components.liquidPreview
+import com.foldledger.app.ui.components.foldConcentricSelection
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -248,8 +249,12 @@ private fun StepTabCell(
     Row(
         modifier = modifier
             .previewPress(source, enabled)
-            .then(if (liquidPreview && (active || !done)) Modifier.neutralControl(shape, active)
-                else Modifier.clip(shape).background(bg))
+            .then(when {
+                active && liquidPreview -> Modifier.neutralControl(shape, selected = true, compact = true)
+                active -> Modifier.foldConcentricSelection(selected = true, shape = shape, compact = true)
+                !done && liquidPreview -> Modifier.neutralControl(shape, selected = false, compact = true)
+                else -> Modifier.clip(shape).background(bg)
+            })
             .foldInteractionLayer(source, enabled = enabled)
             .clickable(source, indication = null, enabled = enabled, role = Role.Tab, onClick = onClick)
             .testTag("composer_step_$index")
@@ -263,7 +268,7 @@ private fun StepTabCell(
                 .clip(CircleShape)
                 .background(
                     when {
-                        active -> FoldLedgerColors.AccentYellow
+                        active -> FoldLedgerColors.PillSurface
                         done -> SubscriptionStatusTokens.okBadgeInk
                         else -> FoldLedgerColors.SheetSurface
                     }

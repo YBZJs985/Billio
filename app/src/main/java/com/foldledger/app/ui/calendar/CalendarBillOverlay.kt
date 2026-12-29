@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.calendar
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import androidx.compose.ui.semantics.*
 import androidx.compose.animation.animateColorAsState
@@ -848,11 +849,23 @@ private fun CalendarDayGridCell(
         modifier = modifier
             .heightIn(min = cellHeight)
             .foldTactilePress(interactionSource = cellSource, targetScale = 0.95f)
-            .clip(cellShape)
-            .background(bgColor)
             .then(
-                if (selected || isToday) Modifier.border(FoldLedgerWorkspaceTokens.BorderHairline, borderColor, cellShape)
-                else Modifier
+                if (selected) {
+                    Modifier.foldConcentricSelection(
+                        selected = true,
+                        shape = cellShape,
+                        idle = Color.Transparent,
+                        compact = true
+                    )
+                } else {
+                    Modifier
+                        .clip(cellShape)
+                        .background(bgColor)
+                        .then(
+                            if (isToday) Modifier.border(FoldLedgerWorkspaceTokens.BorderHairline, borderColor, cellShape)
+                            else Modifier
+                        )
+                }
             )
             .clickable(
                 interactionSource = cellSource,

@@ -93,6 +93,7 @@ import com.foldledger.app.ui.components.LocalFeedbackController
 import com.foldledger.app.ui.components.OverlaySize
 import com.foldledger.app.ui.components.flHorizontalScrollEdgeEffect
 import com.foldledger.app.ui.components.flScrollEdgeEffect
+import com.foldledger.app.ui.components.foldConcentricSelection
 import com.foldledger.app.ui.components.foldInteractionLayer
 import com.foldledger.app.ui.designpreview.redesign.CategoryIconView
 import kotlin.math.max
@@ -132,7 +133,8 @@ internal fun SubscriptionIconPickerSheet(
     customImageStore: SubscriptionCustomImageStore,
     onPicked: (PickedSubscriptionIcon) -> Unit,
     onDismiss: () -> Unit,
-    open: Boolean = true
+    open: Boolean = true,
+    onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val feedback = LocalFeedbackController.current
@@ -155,7 +157,7 @@ internal fun SubscriptionIconPickerSheet(
         open = open,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        FoldLedgerModalHeader("选择订阅图标", onClose = onDismiss)
+        FoldLedgerModalHeader("选择订阅图标", onClose = onDismiss, onBack = onBack)
         FoldLedgerSegmentedPill(
             liquid = true,
             options = listOf("品牌图标", "3D 图标库", "本地图片"),
@@ -296,13 +298,11 @@ private fun BrandIconTab(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(tileShape)
-                                    .background(if (selected) FoldLedgerColors.AccentYellowSoft else FoldLedgerColors.SoftRecessedBg)
-                                    .then(
-                                        if (selected) Modifier.border(
-                                            BorderStroke(FoldLedgerWorkspaceTokens.BorderHairline, FoldLedgerColors.AccentYellowPressed),
-                                            tileShape
-                                        ) else Modifier
+                                    .foldConcentricSelection(
+                                        selected = selected,
+                                        shape = tileShape,
+                                        idle = FoldLedgerColors.PillSurface,
+                                        compact = true
                                     )
                                     .foldInteractionLayer(tileSource)
                                     .clickable(tileSource, indication = null, role = Role.Button) { onSelect(tpl) }
@@ -411,13 +411,11 @@ private fun Category3dIconTab(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(tileShape)
-                                    .background(if (selected) FoldLedgerColors.AccentYellowSoft else FoldLedgerColors.SoftRecessedBg)
-                                    .then(
-                                        if (selected) Modifier.border(
-                                            BorderStroke(FoldLedgerWorkspaceTokens.BorderHairline, FoldLedgerColors.AccentYellowPressed),
-                                            tileShape
-                                        ) else Modifier
+                                    .foldConcentricSelection(
+                                        selected = selected,
+                                        shape = tileShape,
+                                        idle = FoldLedgerColors.PillSurface,
+                                        compact = true
                                     )
                                     .foldInteractionLayer(tileSource)
                                     .clickable(tileSource, indication = null, role = Role.Button) {

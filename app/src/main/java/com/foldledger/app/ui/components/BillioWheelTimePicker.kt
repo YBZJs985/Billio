@@ -51,9 +51,9 @@ import java.time.LocalTime
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-// The highlight and the white glass share a single clip and rim instead of two nested shapes.
+// 选中时保持外层白框与同心内收暖黄高亮，与全局选中语言统一。
 internal fun Modifier.timePickerGlass(shape: Shape, selected: Boolean): Modifier =
-    if (selected) background(GlassPalette.selectedMist, shape).border(1.dp, GlassPalette.selectionRim, shape)
+    if (selected) foldConcentricSelection(selected = true, shape = shape, compact = true)
     else softGlass(shape)
 
 /**

@@ -1,6 +1,7 @@
 package com.foldledger.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -73,8 +74,8 @@ internal fun segmentThumb(width: Float, height: Float, count: Int, index: Float,
 
 private fun Modifier.segmentLayer(count: Int, position: LiquidValue, rtl: Boolean) = drawWithCache {
     val thumb = Path()
-    val inset = 2.dp.toPx()
-    val color = Glass.selectedMist.compositeOver(Glass.mist)
+    val inset = Workspace.SelectionCompactInset.toPx()
+    val color = Glass.selectionFill.compositeOver(Glass.selectionFrame)
     onDrawBehind {
         val index = if (rtl) count - 1f - position.value else position.value
         thumb.reset()
@@ -145,7 +146,11 @@ internal fun LiquidGlassTrack(
                         if (vertical) {
                             translationY = railOffset(x, count, trackHeight.intValue, size.height, scaleY)
                         }
-                    }.glassSelection(compact = vertical, navigation = navigation))
+                    }.glassSelection(
+                        compact = vertical,
+                        navigation = navigation,
+                        shape = if (vertical) Workspace.ControlShape else Workspace.PillShape
+                    ))
             }
         }
         Box(Modifier.matchParentSize().touchLight(press, engagement))
@@ -161,8 +166,18 @@ internal fun LiquidGlassTrack(
     }
 }
 
-internal fun Modifier.neutralControl(shape: Shape, selected: Boolean = false): Modifier =
-    softGlass(shape).then(if (selected) Modifier.glassSelection() else Modifier)
+internal fun Modifier.neutralControl(
+    shape: Shape,
+    selected: Boolean = false,
+    compact: Boolean = false
+): Modifier = if (selected) {
+    clip(shape)
+        .background(Glass.selectionFrame, shape)
+        .border(Workspace.BorderHairline, Glass.selectionRimLight, shape)
+        .glassSelection(compact = compact, shape = shape)
+} else {
+    softGlass(shape)
+}
 
 // Share the existing interaction source with clickable/selectable. No additional pointer detector.
 @Composable
@@ -227,7 +242,8 @@ internal fun BoxScope.CategoryLens(index: Int, columns: Int, rows: Int, gap: Dp)
     }.graphicsLayer {
         translationX = (size.width + 4.dp.toPx()) * x.value * (if (rtl) -1f else 1f)
         translationY = (size.height + gap.toPx()) * y.value
-    }.padding(1.dp).background(com.foldledger.app.core.designsystem.GlassPalette.selectionWash, Workspace.CategoryCellShape))
+    }.padding(Workspace.SelectionCompactInset)
+        .background(com.foldledger.app.core.designsystem.GlassPalette.selectionWash, Workspace.CategoryLensInnerShape))
 }
 
 @Composable

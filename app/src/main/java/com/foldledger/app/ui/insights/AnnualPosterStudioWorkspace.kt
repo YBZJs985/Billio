@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.insights
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import com.foldledger.app.ui.components.neutralControl
 import com.foldledger.app.ui.components.liquidPreview
@@ -440,12 +441,11 @@ private fun PosterStyleControlCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 42.dp)
-                                .clip(FoldLedgerWorkspaceTokens.ControlShape)
-                                .background(if (selected) FoldLedgerColors.AccentYellow else FoldLedgerColors.SoftRecessedBg)
-                                .border(
-                                    FoldLedgerWorkspaceTokens.DividerThickness,
-                                    if (selected) FoldLedgerColors.WarmSelectedBorder else FoldLedgerColors.SubtleDivider,
-                                    FoldLedgerWorkspaceTokens.ControlShape
+                                .foldConcentricSelection(
+                                    selected = selected,
+                                    shape = FoldLedgerWorkspaceTokens.ControlShape,
+                                    idle = FoldLedgerColors.SoftRecessedBg,
+                                    compact = true
                                 )
                                 .clickable(source, indication = null, role = Role.RadioButton) { onTemplateChange(idx) }
                                 .padding(horizontal = 8.dp, vertical = 9.dp),
@@ -455,7 +455,7 @@ private fun PosterStyleControlCard(
                                 text = tpl.title,
                                 fontSize = 13.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) FoldLedgerColors.OnAccentYellow else FoldLedgerColors.InkPrimary,
+                                color = FoldLedgerColors.InkPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

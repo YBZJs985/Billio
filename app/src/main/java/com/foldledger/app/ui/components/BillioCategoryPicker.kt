@@ -252,18 +252,11 @@ private fun PrimaryCategoryTile(
         modifier = modifier
             .heightIn(min = 62.dp)
             .foldTactilePress(source, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE)
-            .clip(Workspace.CategoryCellShape)
-            .then(when {
-                !selected -> Modifier
-                liquidPreview -> Modifier.glassSelection(compact = true)
-                else -> Modifier.background(Colors.WarmSelectedWash)
-            })
-            .then(
-                if (selected && !liquidPreview) Modifier.border(
-                    Workspace.SelectedBorderWidth,
-                    Colors.WarmSelectedBorder,
-                    Workspace.CategoryCellShape
-                ) else Modifier
+            .foldConcentricSelection(
+                selected = selected,
+                shape = Workspace.CategoryCellShape,
+                idle = Color.Transparent,
+                compact = true
             )
             .clickable(source, indication = null, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 8.dp)
@@ -316,18 +309,11 @@ private fun SubCategoryNoneTile(
         modifier = Modifier
             .heightIn(min = 38.dp)
             .foldTactilePress(source, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE)
-            .clip(Workspace.ChipShape)
-            .then(when {
-                !selected -> Modifier
-                liquidPreview -> Modifier.glassSelection(compact = true)
-                else -> Modifier.background(Colors.WarmSelectedChip)
-            })
-            .then(
-                if (selected && !liquidPreview) Modifier.border(
-                    Workspace.SelectedBorderWidth,
-                    Colors.WarmSelectedBorder,
-                    Workspace.ChipShape
-                ) else Modifier
+            .foldConcentricSelection(
+                selected = selected,
+                shape = Workspace.ChipShape,
+                idle = Color.Transparent,
+                compact = true
             )
             .clickable(source, indication = null, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp)
@@ -339,7 +325,13 @@ private fun SubCategoryNoneTile(
             modifier = Modifier
                 .size(18.dp)
                 .clip(CircleShape)
-                .background(if (selected) Colors.AccentYellow else Colors.WarmSoftSurface),
+                .background(
+                    when {
+                        !selected -> Colors.WarmSoftSurface
+                        Colors.isDark -> Colors.AccentYellow
+                        else -> Colors.PillSurface
+                    }
+                ),
             contentAlignment = Alignment.Center
         ) {
             Box(
@@ -372,18 +364,11 @@ private fun SubCategoryIconTile(
             .heightIn(min = 38.dp)
             .widthIn(max = 180.dp)
             .foldTactilePress(source, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE)
-            .clip(Workspace.ChipShape)
-            .then(when {
-                !selected -> Modifier
-                liquidPreview -> Modifier.glassSelection(compact = true)
-                else -> Modifier.background(Colors.WarmSelectedChip)
-            })
-            .then(
-                if (selected && !liquidPreview) Modifier.border(
-                    Workspace.SelectedBorderWidth,
-                    Colors.WarmSelectedBorder,
-                    Workspace.ChipShape
-                ) else Modifier
+            .foldConcentricSelection(
+                selected = selected,
+                shape = Workspace.ChipShape,
+                idle = Color.Transparent,
+                compact = true
             )
             .clickable(source, indication = null, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp)

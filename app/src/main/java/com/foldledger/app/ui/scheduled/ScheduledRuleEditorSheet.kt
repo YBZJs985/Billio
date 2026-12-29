@@ -1,7 +1,7 @@
 package com.foldledger.app.ui.scheduled
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import com.foldledger.app.ui.components.previewPress
-import com.foldledger.app.ui.components.glassSelection
 import com.foldledger.app.ui.components.LiquidGlassSegmentedControl
 import com.foldledger.app.ui.components.liquidPreview
 import androidx.activity.compose.BackHandler
@@ -966,9 +966,12 @@ private fun DateNumberCell(
         modifier = modifier
             .height(34.dp)
             .foldTactilePress(src, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE)
-            .clip(Workspace.ChipShape)
-            .then(if (liquidPreview && selected) Modifier.glassSelection(compact = true)
-                else Modifier.background(if (selected) Colors.AccentYellow else Color.Transparent))
+            .foldConcentricSelection(
+                selected = selected,
+                shape = Workspace.ChipShape,
+                idle = Color.Transparent,
+                compact = true
+            )
             .clickable(src, indication = null, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -976,7 +979,7 @@ private fun DateNumberCell(
             text = text,
             fontSize = 12.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (!selected) Colors.WarmSecondaryInk else if (liquidPreview) Colors.WarmInk else Colors.OnAccentYellow,
+            color = if (selected) Colors.WarmInk else Colors.WarmSecondaryInk,
             style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
         )
     }

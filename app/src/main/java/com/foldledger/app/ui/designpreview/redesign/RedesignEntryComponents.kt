@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.designpreview.redesign
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import androidx.compose.ui.platform.LocalDensity
 import com.foldledger.app.ui.components.keypadPress
@@ -13,7 +14,6 @@ import com.foldledger.app.ui.components.rememberPickerTick
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.key
 import com.foldledger.app.ui.components.selectionMark
-import com.foldledger.app.ui.components.glassSelection
 import com.foldledger.app.ui.components.sectionRule
 import com.foldledger.app.ui.components.flHorizontalScrollEdgeEffect
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -173,7 +173,7 @@ fun RedesignPrimaryCategoryGrid(
                                 .then(if (press != null) Modifier.liquidGesture(press) else Modifier.foldTactilePress(catSource))
                                 .clip(FoldLedgerWorkspaceTokens.CategoryCellShape)
                                 .foldInteractionLayer(catSource)
-                                .then(if (selected && !liquidPreview) Modifier.glassSelection(compact = true) else Modifier)
+                                .then(if (selected && !liquidPreview) Modifier.foldConcentricSelection(selected = true, shape = FoldLedgerWorkspaceTokens.CategoryCellShape, idle = Color.Transparent, compact = true) else Modifier)
                                 .selectable(selected, catSource, indication = null, role = Role.Tab) {
                                     if (liquidPreview && !selected) tick()
                                     onSelectCategory(category)

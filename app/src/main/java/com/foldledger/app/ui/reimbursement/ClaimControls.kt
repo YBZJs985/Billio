@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.reimbursement
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -108,11 +109,15 @@ internal fun Pill(label: String, selected: Boolean = false, danger: Boolean = fa
         danger -> C.WarmDangerInk.copy(alpha = .32f)
         else -> C.InkPrimary.copy(alpha = .14f)
     }
-    Row(Modifier.heightIn(min = 36.dp).border(Shape.BorderHairline, outline, shape).clip(shape).background(when {
-        selected -> C.AccentYellow.copy(alpha = if (C.isDark) .32f else .55f)
-        danger -> C.DangerSurfaceSoft
-        else -> C.InkMuted.copy(alpha = .075f)
-    }).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = click)
+    Row(Modifier.heightIn(min = 36.dp).then(
+        if (selected) {
+            Modifier.foldConcentricSelection(selected = true, shape = shape, compact = true)
+        } else {
+            Modifier.border(Shape.BorderHairline, outline, shape).clip(shape).background(
+                if (danger) C.DangerSurfaceSoft else C.InkMuted.copy(alpha = .075f)
+            )
+        }
+    ).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = click)
         .padding(horizontal = 11.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         icon?.invoke()

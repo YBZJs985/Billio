@@ -380,7 +380,7 @@ private fun RunwayModes(data: RunwaySnapshot, selected: RunwayMode, compact: Boo
                     .offset(x = indicatorOffset)
                     .width(slotWidth)
                     .height(50.dp)
-                    .clip(FoldLedgerWorkspaceTokens.InsetShape)
+                    .clip(FoldLedgerWorkspaceTokens.RunwaySwitchInnerShape)
                     .background(FoldLedgerColors.AccentYellow)
             )
             Row(

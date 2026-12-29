@@ -276,8 +276,8 @@ internal fun FoldLedgerCompositionRow(
     val type = LocalFoldLedgerAppearance.current.type
     val shape = RoundedCornerShape(FoldLedgerWorkspaceTokens.ControlRadius)
     Column(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
-            .then(if (selected) Modifier.foldLedgerCard(FoldLedgerCardLevel.Inset, RedesignTokens.AccentYellowSoft) else Modifier)
+        modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .foldConcentricSelection(selected = selected, shape = shape, idle = Color.Transparent, compact = true)
             .foldInteractionLayer(source)
             .selectable(selected, source, indication = null, role = Role.Button, onClick = onSelect)
             .padding(horizontal = 8.dp, vertical = 5.dp)

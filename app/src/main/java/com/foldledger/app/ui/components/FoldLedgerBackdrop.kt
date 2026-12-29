@@ -27,6 +27,79 @@ internal class DialogFocus {
     fun release() { count-- }
 }
 
+/**
+ * 弹窗层级协调栈（同时感知嵌套弹窗与同级兄弟弹窗）：
+ * - 栈项生命周期与物理 Dialog Window 绑定，退出动画期间仅切换 open=false 而不移位，彻底杜绝快速重开时 Z 序反转；
+ * - 当完整尺寸的二级/三级弹窗盖在父弹窗之上时，下层弹窗平滑退隐让位、不叠加双层遮罩且保留表单状态；
+ * - 当仅小型确认弹层（CONFIRMATION）盖在大弹窗之上时，下层弹窗轻微退后并柔和虚化。
+ */
+internal data class ActiveDialogEntry(
+    val id: Long,
+    val isCompactAlert: Boolean,
+    val open: Boolean = true
+)
+
+internal class DialogOverlayStack {
+    private val nextId = java.util.concurrent.atomic.AtomicLong(1L)
+    val entries = mutableStateListOf<ActiveDialogEntry>()
+
+    fun allocateId(): Long = nextId.getAndIncrement()
+
+    fun register(id: Long, isCompactAlert: Boolean, open: Boolean) {
+        val idx = entries.indexOfFirst { it.id == id }
+        if (idx < 0) {
+            entries.add(ActiveDialogEntry(id, isCompactAlert, open))
+        } else {
+            entries[idx] = entries[idx].copy(isCompactAlert = isCompactAlert, open = open)
+        }
+    }
+
+    fun update(id: Long, isCompactAlert: Boolean, open: Boolean) {
+        val idx = entries.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            entries[idx] = entries[idx].copy(isCompactAlert = isCompactAlert, open = open)
+        }
+    }
+
+    fun unregister(id: Long) {
+        entries.removeAll { it.id == id }
+    }
+
+    fun isCoveredByFullDialog(id: Long): Boolean {
+        val idx = entries.indexOfFirst { it.id == id }
+        if (idx < 0 || idx >= entries.lastIndex) return false
+        for (i in (idx + 1) until entries.size) {
+            val above = entries[i]
+            if (above.open && !above.isCompactAlert) return true
+        }
+        return false
+    }
+
+    fun isCoveredByAlertOnly(id: Long): Boolean {
+        val idx = entries.indexOfFirst { it.id == id }
+        if (idx < 0 || idx >= entries.lastIndex) return false
+        var hasOpenAlert = false
+        for (i in (idx + 1) until entries.size) {
+            val above = entries[i]
+            if (!above.open) continue
+            if (!above.isCompactAlert) return false
+            hasOpenAlert = true
+        }
+        return hasOpenAlert
+    }
+
+    fun hasOpenLowerDialog(id: Long): Boolean {
+        val idx = entries.indexOfFirst { it.id == id }
+        if (idx <= 0) return false
+        for (i in 0 until idx) {
+            if (entries[i].open) return true
+        }
+        return false
+    }
+}
+
+internal val LocalDialogOverlayStack = staticCompositionLocalOf { DialogOverlayStack() }
+
 // Only the external payment window needs a dim layer behind its embedded panels.
 internal val LocalPaymentWindow = staticCompositionLocalOf { false }
 

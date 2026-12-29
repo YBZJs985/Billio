@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.ledger
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -278,11 +279,11 @@ internal fun SortableSubCategoryList(
                         .zIndex(if (isSubDragging) 10f else 0f)
                         .graphicsLayer { translationY = if (isSubDragging) subDragOffsetPx else 0f }
                         .onSizeChanged { if (it.height > 0) subRowHeightPx = it.height.toFloat() }
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isSubDragging) RedesignTokens.AccentYellowSoft else Color.Transparent)
-                        .then(
-                            if (isSubDragging) Modifier.border(1.2.dp, RedesignTokens.AccentYellow, RoundedCornerShape(10.dp))
-                            else Modifier
+                        .foldConcentricSelection(
+                            selected = isSubDragging,
+                            shape = com.foldledger.app.core.designsystem.FoldLedgerWorkspaceTokens.ChipShape,
+                            idle = Color.Transparent,
+                            compact = true
                         )
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,

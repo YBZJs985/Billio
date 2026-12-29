@@ -1,6 +1,6 @@
 package com.foldledger.app.ui.statistics
+import com.foldledger.app.ui.components.foldConcentricSelection
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -344,14 +344,15 @@ private fun RangeSlotCard(
     modifier: Modifier = Modifier
 ) {
     val source = remember { MutableInteractionSource() }
-    val bg = if (selected) FoldLedgerColors.AccentYellowSoft else FoldLedgerColors.SoftRecessedBg
-    val border = if (selected) FoldLedgerColors.ConflictBorderAmber else Color.Transparent
     Column(
         modifier = modifier
             .foldTactilePress(source, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE)
-            .clip(FoldLedgerWorkspaceTokens.InsetShape)
-            .background(bg)
-            .border(BorderStroke(FoldLedgerWorkspaceTokens.BorderHairline, border), FoldLedgerWorkspaceTokens.InsetShape)
+            .foldConcentricSelection(
+                selected = selected,
+                shape = FoldLedgerWorkspaceTokens.InsetShape,
+                idle = FoldLedgerColors.SoftRecessedBg,
+                compact = true
+            )
             .foldInteractionLayer(source)
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 8.dp),
@@ -373,8 +374,12 @@ private fun QuickRangeChip(
         modifier = Modifier
             .heightIn(min = FoldLedgerWorkspaceTokens.CompactActionHeight)
             .foldTactilePress(source, targetScale = FoldLedgerMotion.TACTILE_PRESS_SCALE)
-            .clip(FoldLedgerWorkspaceTokens.PillShape)
-            .background(if (emphasized) FoldLedgerColors.AccentYellowSoft else FoldLedgerColors.SoftRecessedBg)
+            .foldConcentricSelection(
+                selected = emphasized,
+                shape = FoldLedgerWorkspaceTokens.PillShape,
+                idle = FoldLedgerColors.SoftRecessedBg,
+                compact = true
+            )
             .foldInteractionLayer(source)
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 6.dp),
@@ -396,8 +401,12 @@ private fun MonthJumpGrid(selectedMonth: Int, onPick: (Int) -> Unit) {
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 40.dp)
-                            .clip(FoldLedgerWorkspaceTokens.ControlShape)
-                            .background(if (sel) FoldLedgerColors.AccentYellow else FoldLedgerColors.SoftRecessedBg)
+                            .foldConcentricSelection(
+                                selected = sel,
+                                shape = FoldLedgerWorkspaceTokens.ControlShape,
+                                idle = FoldLedgerColors.SoftRecessedBg,
+                                compact = true
+                            )
                             .foldInteractionLayer(source)
                             .clickable(source, indication = null, role = Role.Button) { onPick(m) },
                         contentAlignment = Alignment.Center

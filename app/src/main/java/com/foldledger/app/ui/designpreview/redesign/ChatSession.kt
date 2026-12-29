@@ -7,6 +7,8 @@ import androidx.room.withTransaction
 import com.foldledger.app.core.ai.*
 import com.foldledger.app.core.di.AppContainer
 import com.foldledger.app.core.model.LedgerDataMapper
+import com.foldledger.app.ui.ai.AgentAvatarEvent
+import com.foldledger.app.ui.ai.AgentAvatarStateMachine
 import com.foldledger.app.ui.designpreview.PreviewDayGroup
 import kotlinx.coroutines.*
 
@@ -24,6 +26,7 @@ internal suspend fun AppContainer.cardRows(ids: List<Long>) = withContext(Dispat
 }
 
 internal class ChatSession : ViewModel() {
+    val avatar = AgentAvatarStateMachine(viewModelScope)
     var open by mutableStateOf(false)
     var setup by mutableStateOf(false)
     var draft by mutableStateOf("")
@@ -41,7 +44,33 @@ internal class ChatSession : ViewModel() {
     var sending by mutableStateOf("")
     var proposalText by mutableStateOf("")
 
-    fun run(container: AppContainer, text: String, request:String?=null, action: suspend BillioAi.() -> Turn) {
+    fun onUserInteract() {
+        avatar.dispatch(AgentAvatarEvent.UserInteract)
+    }
+
+    fun cancelPendingProposal() {
+        pending = null
+        proposalText = ""
+        avatar.dispatch(AgentAvatarEvent.CancelProposal)
+    }
+
+    fun onBackgroundWorkChanged(running: Boolean) {
+        avatar.dispatch(
+            if (running) AgentAvatarEvent.BackgroundWorkStarted
+            else AgentAvatarEvent.BackgroundWorkFinished
+        )
+    }
+
+    private fun isHeavyWorkRequest(text: String): Boolean =
+        text.contains("月报") || text.contains("年报") || text.contains("整理账单") || text.contains("批量整理")
+
+    fun run(
+        container: AppContainer,
+        text: String,
+        request: String? = null,
+        isConfirmation: Boolean = false,
+        action: suspend BillioAi.() -> Turn,
+    ) {
         if (busy) return
         busy = true
         error = ""
@@ -50,6 +79,13 @@ internal class ChatSession : ViewModel() {
         flash = null
         sending = text
         pending = null
+        avatar.dispatch(
+            when {
+                isConfirmation -> AgentAvatarEvent.ConfirmProposal
+                isHeavyWorkRequest(text) -> AgentAvatarEvent.BackgroundWorkStarted
+                else -> AgentAvatarEvent.SendMessage
+            }
+        )
         viewModelScope.launch {
             var shown:Long?=null
             suspend fun show(reply:Highlight) {
@@ -85,15 +121,26 @@ internal class ChatSession : ViewModel() {
                 listener.cancelAndJoin()
                 pending = turn.proposal
                 proposalText = if (pending != null) text else ""
-                val reply = turn.reply ?: return@launch
-                if (!open) return@launch
+                val reply = turn.reply
+                if (turn.proposal != null) {
+                    avatar.dispatch(AgentAvatarEvent.ReplyReceived(bookkeepingSucceeded = false))
+                } else if (reply != null) {
+                    val succeeded = reply.event in setOf("create", "update", "linked") && !reply.unrecognized
+                    avatar.dispatch(AgentAvatarEvent.ReplyReceived(bookkeepingSucceeded = succeeded))
+                } else {
+                    avatar.dispatch(AgentAvatarEvent.RequestFailed)
+                }
+                if (reply == null || !open) return@launch
                 if (shown!=reply.id) show(Highlight(reply.id,reply.event,reply.transactionIds))
             } catch (e: CancellationException) {
+                avatar.dispatch(AgentAvatarEvent.RequestFailed)
                 throw e
             } catch (e: Clarify) {
                 error = e.reason
+                avatar.dispatch(AgentAvatarEvent.RequestFailed)
             } catch (_: Exception) {
                 error = "操作未完成，请先核对账单。"
+                avatar.dispatch(AgentAvatarEvent.RequestFailed)
             } finally {
                 listener.cancel()
                 busy = false

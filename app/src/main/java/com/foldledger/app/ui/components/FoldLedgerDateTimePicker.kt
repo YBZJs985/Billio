@@ -493,8 +493,12 @@ private fun HierarchicalCalendarBody(
             Row(
                 modifier = Modifier
                     .heightIn(min = 38.dp)
-                    .clip(FoldLedgerWorkspaceTokens.PillShape)
-                    .background(if (level > 0) FoldLedgerColors.WarmSelectedWash else FoldLedgerColors.WarmSoftSurface)
+                    .foldConcentricSelection(
+                        selected = level > 0,
+                        shape = FoldLedgerWorkspaceTokens.PillShape,
+                        idle = FoldLedgerColors.WarmSoftSurface,
+                        compact = true
+                    )
                     .foldInteractionLayer(titleSrc, outline = FoldLedgerWorkspaceTokens.PillShape)
                     .clickable(titleSrc, indication = null, role = Role.Button) {
                         onLevelChange((level + 1) % 3)
@@ -668,12 +672,8 @@ internal fun PickerCell(
 ) {
     val source = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(LocalFoldLedgerTokens.current.radius.sm)
-    val bg = when {
-        selected -> FoldLedgerColors.AccentYellow
-        outlined -> FoldLedgerColors.WarmSoftSurface
-        else -> Color.Transparent
-    }
-    val textColor = if (selected) FoldLedgerColors.OnAccentYellow else FoldLedgerColors.InkPrimary
+    val idleBg = if (outlined) FoldLedgerColors.WarmSoftSurface else Color.Transparent
+    val textColor = FoldLedgerColors.InkPrimary
     val borderMod = when {
         selected -> Modifier
         outlined -> Modifier.border(BorderStroke(FoldLedgerWorkspaceTokens.BorderHairline, FoldLedgerColors.WarmLine), shape)
@@ -689,8 +689,7 @@ internal fun PickerCell(
         modifier
             .heightIn(min = 44.dp)
             .previewPress(source)
-            .clip(shape)
-            .background(bg)
+            .foldConcentricSelection(selected = selected, shape = shape, idle = idleBg, compact = true)
             .then(borderMod)
             .foldInteractionLayer(source, outline = shape)
             .then(action)

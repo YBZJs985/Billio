@@ -21,9 +21,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.foldledger.app.core.ai.*
 import com.foldledger.app.core.designsystem.AiPalette as Ink
+import com.foldledger.app.core.designsystem.BloubAvatarTokens
 import com.foldledger.app.core.designsystem.ChatMetrics
+import com.foldledger.app.core.designsystem.FoldLedgerColors
 import com.foldledger.app.core.designsystem.FoldLedgerWorkspaceTokens as W
 import com.foldledger.app.core.di.AppContainer
+import com.foldledger.app.ui.ai.AgentAvatarState
+import com.foldledger.app.ui.ai.drawBloubCompactIcon
+import com.foldledger.app.ui.ai.drawBloubStaticFrame
 import com.foldledger.app.ui.components.*
 import com.foldledger.app.ui.designpreview.*
 import kotlinx.coroutines.*
@@ -42,6 +47,7 @@ internal class Flight(val chat: ChatSession, open: Boolean) {
     val progress = Animatable(if (open) 1f else 0f)
     val answer = Animatable(0f)
     var origin by mutableStateOf<Rect?>(null)
+    var thinkingAnchor by mutableStateOf<Rect?>(null)
     var firstRequest by mutableStateOf<String?>(null)
     var responding by mutableStateOf(false)
     var detail by mutableStateOf<PreviewTransaction?>(null)
@@ -88,7 +94,7 @@ internal fun Modifier.flightAnchor(stop: Stop, enabled: Boolean = true): Modifie
     return onGloballyPositioned { coordinates ->
         val bounds = Rect(coordinates.positionInRoot(), coordinates.size.toSize())
         val clipped = coordinates.boundsInRoot()
-        if (clipped.isEmpty || ((stop == Stop.HOME || stop == Stop.AVATAR) && clipped.height < bounds.height * .96f)) {
+        if (clipped.isEmpty || ((stop == Stop.HOME || stop == Stop.AVATAR || stop == Stop.WELCOME) && clipped.height < bounds.height * .96f)) {
             if (flight.anchors[stop] === owner[0]) flight.anchors.remove(stop)
         } else {
             flight.anchors[stop] = bounds
@@ -114,91 +120,45 @@ private fun DrawScope.at(rect: Rect, block: DrawScope.() -> Unit) {
     }
 }
 
-// A 24-unit optical master shared by both docks and the flying button.
-// The back leaves stop short of the face so the gaps remain open at small scales.
-private object BillioMark {
-    val back = Path().apply {
-        moveTo(1.2f,15.6f)
-        lineTo(.78f,9.5f)
-        cubicTo(.47f,5.2f,2.9f,3.5f,7.1f,2.25f)
-        cubicTo(10.5f,1.24f,14.55f,.14f,16.62f,.95f)
-    }
-    val middle = Path().apply {
-        moveTo(3.44f,18.3f)
-        lineTo(3.16f,11.1f)
-        cubicTo(3f,7.1f,5.1f,5.2f,9.04f,4.37f)
-        cubicTo(12.6f,3.6f,17.55f,2.51f,19.28f,3.22f)
-    }
-    private val page = Path().apply {
-        moveTo(5.34f,12.85f)
-        cubicTo(5.2f,8.92f,7.21f,7.14f,10.65f,6.57f)
-        lineTo(17.94f,5.46f)
-        cubicTo(21.86f,4.87f,24.09f,6.88f,23.88f,10.68f)
-        lineTo(23.35f,16.95f)
-        cubicTo(23.06f,20.65f,21.57f,22.51f,17.94f,22.93f)
-        lineTo(11.48f,23.74f)
-        cubicTo(7.96f,24.17f,5.79f,22.39f,5.64f,18.91f)
-        close()
-    }
-    // Keep the capsule at 2.36 units and lighten the overlapping strokes of the wink to 2.0.
-    private val eyes = Path().apply {
-        addRoundRect(RoundRect(Rect(10.34f,11.31f,12.7f,15.34f), CornerRadius(1.18f)))
-        moveTo(18.14f,10.46f)
-        cubicTo(19.22f,9.62f,20.46f,11.18f,19.39f,12.02f)
-        lineTo(17.84f,13.20f)
-        lineTo(19.42f,13.78f)
-        cubicTo(20.70f,14.27f,19.98f,16.15f,18.70f,15.67f)
-        lineTo(15.44f,14.40f)
-        cubicTo(14.67f,14.10f,14.54f,13.18f,15.17f,12.66f)
-        close()
-    }
-    val face = Path.combine(PathOperation.Difference, page, eyes)
-}
-
-private fun DrawScope.ball(fraction: Float) {
+private fun DrawScope.ball(
+    fraction: Float,
+    state: AgentAvatarState = AgentAvatarState.IDLE,
+    isDark: Boolean = FoldLedgerColors.isDark,
+) {
     drawCircle(Ink.ball)
-    if (fraction < 1f) {
-        val unit = 1.dp.toPx()
-        withTransform({
-            translate(center.x - 12f * unit, center.y - 12f * unit)
-            scale(unit, unit, Offset.Zero)
-        }) {
-            val edge = Stroke(1.15f, cap = StrokeCap.Round)
-            val opacity = 1f - fraction
-            drawPath(BillioMark.back, Ink.thumb, opacity * .48f, style = edge)
-            drawPath(BillioMark.middle, Ink.thumb, opacity * .78f, style = edge)
-            drawPath(BillioMark.face, Ink.thumb, opacity)
-        }
-    }
-    if (fraction > 0f) {
-        val half = 9.dp.toPx()
-        val head = center - Offset(0f, half)
-        val arrow = Path().apply {
-            moveTo(center.x, center.y + half)
-            lineTo(head.x, head.y)
-            moveTo(head.x - half * .8f, center.y - half * .18f)
-            lineTo(head.x, head.y)
-            lineTo(head.x + half * .8f, center.y - half * .18f)
-        }
-        drawPath(arrow, Ink.thumb, fraction, style = Stroke(1.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    val iconPx = minOf(BloubAvatarTokens.actionIconSize.toPx(), minOf(size.width, size.height) * 0.68f)
+    val left = (size.width - iconPx) / 2f
+    val top = (size.height - iconPx) / 2f
+    inset(left, top, size.width - left - iconPx, size.height - top - iconPx) {
+        drawBloubCompactIcon(
+            isDark = isDark,
+            state = state,
+            sendIndicator = fraction >= 0.5f,
+        )
     }
 }
 
 @Composable
 internal fun AiEntry(size: Dp) {
     val f = LocalFlight.current ?: return
+    val isDark = FoldLedgerColors.isDark
     Canvas(Modifier.size(size).flightAnchor(Stop.ENTRY).testTag("ai_entry")
         .clip(CircleShape).semantics { contentDescription = "Billio AI" }
-        .clickable(enabled = !f.chat.open, role = Role.Button) { f.enter() }) {
-        if (f.progress.value == 0f) ball(0f)
+        .clickable(enabled = !f.chat.open, role = Role.Button) {
+            f.chat.onUserInteract()
+            f.enter()
+        }) {
+        if (f.progress.value == 0f) ball(0f, AgentAvatarState.IDLE, isDark)
     }
 }
 
 @Composable
 internal fun SendBall(f: Flight, split: Boolean, send: () -> Unit) {
+    val avatarState by f.chat.avatar.snapshot.collectAsState()
+    val isDark = FoldLedgerColors.isDark
     Canvas(Modifier.size(ChatMetrics.sendDiameter(split)).flightAnchor(Stop.SEND).testTag("ai_send").clip(CircleShape)
         .semantics { contentDescription = "发送" }.clickable(role = Role.Button, onClick = send)) {
-        if (f.progress.value == 1f) ball(1f)
+        if (f.progress.value == 1f) ball(1f, avatarState.state, isDark)
     }
 }
 
@@ -208,14 +168,16 @@ private fun DrawScope.overlay(f: Flight, root: Offset) = translate(-root.x,-root
     val entry = anchor[Stop.ENTRY]
     val send = anchor[Stop.SEND]
     val end = if (f.responding && f.origin != null) {
-        anchor[Stop.AVATAR]?.let { arc(f.origin!!,it,f.answer.value) }
+        (anchor[Stop.AVATAR] ?: f.thinkingAnchor)?.let { arc(f.origin!!, it, f.answer.value) }
     } else f.target
     val home = anchor[Stop.HOME]
+    val state = f.chat.avatar.snapshot.value.state
+    val isDark = FoldLedgerColors.isDark
     if (f.moving) {
         val start = home ?: entry
         if (start != null && end != null) {
             val pos = arc(start,end,p)
-            val visible = if (home == null) p else 1f
+            val visible = if (home == null) 0.55f + 0.45f * p else 1f
             if (visible > 0f) at(Rect(pos.center, pos.width * visible / 2f)) {
                 val extra = 120f * p
                 val radius = f.homeRadius.toPx() * 240f / pos.width
@@ -223,17 +185,17 @@ private fun DrawScope.overlay(f: Flight, root: Offset) = translate(-root.x,-root
                     addRoundRect(RoundRect(Rect(-extra,-extra,240f+extra,240f+extra),
                         bottomRight = CornerRadius(radius,radius)))
                 }
-                clipPath(mask) { drawFriend(home = if (home == null) 0f else 1f-p) }
+                clipPath(mask) { drawBloubStaticFrame(state = state, isDark = isDark) }
             }
         }
         if (entry != null && send != null) {
             val pos = androidx.compose.ui.geometry.lerp(entry,send,p)
-            inset(pos.left,pos.top,size.width-pos.right,size.height-pos.bottom) { ball(p) }
+            inset(pos.left,pos.top,size.width-pos.right,size.height-pos.bottom) { ball(p, state, isDark) }
         }
     } else if (p == 1f && f.responding) {
         val from = f.origin ?: return@translate
-        val to = anchor[Stop.AVATAR] ?: return@translate
-        at(arc(from,to,f.answer.value)) { drawFriend(home = 0f) }
+        val to = anchor[Stop.AVATAR] ?: f.thinkingAnchor ?: return@translate
+        at(arc(from,to,f.answer.value)) { drawBloubStaticFrame(state = state, isDark = isDark) }
     }
 }
 

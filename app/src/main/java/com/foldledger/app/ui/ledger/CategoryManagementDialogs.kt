@@ -1,7 +1,7 @@
 package com.foldledger.app.ui.ledger
+import com.foldledger.app.ui.components.foldConcentricSelection
 
 import com.foldledger.app.ui.components.previewPress
-import com.foldledger.app.ui.components.glassSelection
 import com.foldledger.app.ui.components.liquidPreview
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
@@ -271,10 +271,13 @@ internal fun CategoryEditorDialog(
                     Box(
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(FoldLedgerWorkspaceTokens.ControlShape)
                             .previewPress(recSource)
-                            .then(if (liquidPreview && selected) Modifier.glassSelection(compact = true)
-                                else Modifier.selectionMark(selected))
+                            .foldConcentricSelection(
+                                selected = selected,
+                                shape = FoldLedgerWorkspaceTokens.ControlShape,
+                                idle = Color.Transparent,
+                                compact = true
+                            )
                             .foldInteractionLayer(recSource)
                             .selectable(selected, recSource, indication = null, role = Role.RadioButton) {
                                 userManuallyPickedIcon = true
@@ -379,10 +382,13 @@ internal fun CategoryIconPickerOverlay(
                 Box(
                     modifier = Modifier
                         .heightIn(min = 44.dp)
-                        .clip(FoldLedgerWorkspaceTokens.ControlShape)
                         .previewPress(groupSource)
-                        .then(if (liquidPreview && selected) Modifier.glassSelection(compact = true)
-                            else Modifier.selectionMark(selected))
+                        .foldConcentricSelection(
+                            selected = selected,
+                            shape = FoldLedgerWorkspaceTokens.ControlShape,
+                            idle = Color.Transparent,
+                            compact = true
+                        )
                         .foldInteractionLayer(groupSource)
                         .selectable(selected, groupSource, indication = null, role = Role.Tab) { selectedGroup = group.id }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -429,13 +435,13 @@ internal fun CategoryIconPickerOverlay(
                     val iconCellSource = remember(entry.iconKey) { MutableInteractionSource() }
                     Column(
                         modifier = Modifier
-                            .clip(FoldLedgerWorkspaceTokens.ControlShape)
                             .previewPress(iconCellSource, open)
-                            .then(when {
-                                !isSelected -> Modifier
-                                liquidPreview -> Modifier.glassSelection(compact = true)
-                                else -> Modifier.background(RedesignTokens.AccentYellowSoft)
-                            })
+                            .foldConcentricSelection(
+                                selected = isSelected,
+                                shape = FoldLedgerWorkspaceTokens.ControlShape,
+                                idle = Color.Transparent,
+                                compact = true
+                            )
                             .foldInteractionLayer(iconCellSource, enabled = open)
                             .selectable(isSelected, iconCellSource, indication = null, enabled = open, role = Role.RadioButton) {
                                 CategoryIconCatalog.recordSelection(context, entry.iconKey)

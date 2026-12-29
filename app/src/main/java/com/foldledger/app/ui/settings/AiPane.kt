@@ -1,4 +1,5 @@
 package com.foldledger.app.ui.settings
+import com.foldledger.app.ui.components.focusBackdrop
 
 import com.foldledger.app.core.designsystem.GlassPalette
 import com.foldledger.app.ui.components.FoldLedgerPrimaryButton
@@ -247,7 +248,7 @@ internal fun AiPane(modifier: Modifier = Modifier, compact: Boolean = false) {
         }
     }
     editing?.let { edit ->
-        ProfileEditor(edit,vault,{editing=null},{deleting=it}) { list=it;editing=null;status="配置已加密保存" }
+        ProfileEditor(edit,vault,deleting!=null,{editing=null},{deleting=it}) { list=it;editing=null;status="配置已加密保存" }
     }
     deleting?.let { p ->
         val next=list.rows.firstOrNull { it.id!=p.id }
@@ -272,7 +273,7 @@ private fun ModeToggle(label:String,value:Boolean,enabled:Boolean,change:(Boolea
 }
 
 @Composable
-private fun ProfileEditor(edit:ProfileEdit,vault:AiVault,close:()->Unit,delete:(CloudModelProfile)->Unit,saved:(ProfileList)->Unit) {
+private fun ProfileEditor(edit:ProfileEdit,vault:AiVault,dimmed:Boolean,close:()->Unit,delete:(CloudModelProfile)->Unit,saved:(ProfileList)->Unit) {
     var p by remember(edit) { mutableStateOf(edit.initial) }
     var key by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
@@ -300,7 +301,7 @@ private fun ProfileEditor(edit:ProfileEdit,vault:AiVault,close:()->Unit,delete:(
     androidx.compose.ui.window.Dialog(onDismissRequest={if(!busy) close()},
         properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,
             securePolicy=androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
-        Box(Modifier.padding(12.dp).widthIn(max=460.dp).fillMaxWidth().settingsSurface()) {
+        Box(Modifier.padding(12.dp).widthIn(max=460.dp).fillMaxWidth().focusBackdrop(dimmed).settingsSurface()) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Text(if(existing!=null) "编辑配置" else "添加新配置",Modifier.weight(1f),fontWeight=FontWeight.Bold,color=Palette.ink,fontSize=18.sp)

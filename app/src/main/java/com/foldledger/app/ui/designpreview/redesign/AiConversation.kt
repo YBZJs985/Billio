@@ -21,11 +21,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.foldledger.app.core.ai.*
 import com.foldledger.app.core.designsystem.AiPalette as Ink
+import com.foldledger.app.core.designsystem.BloubAvatarTokens
+import com.foldledger.app.core.designsystem.FoldLedgerColors
 import com.foldledger.app.core.designsystem.FoldLedgerWorkspaceTokens as W
 import com.foldledger.app.core.di.AppContainer
+import com.foldledger.app.ui.ai.AgentAvatar
+import com.foldledger.app.ui.ai.AgentAvatarState
+import com.foldledger.app.ui.ai.AgentAvatarStaticFrame
+import com.foldledger.app.ui.ai.drawBloubStaticFrame
 import com.foldledger.app.ui.components.*
 import com.foldledger.app.ui.designpreview.*
 import kotlinx.coroutines.*
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.focus.onFocusChanged
@@ -157,8 +164,33 @@ internal fun Conversation(f: Flight, container: AppContainer, split: Boolean) {
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current)
+    val avatarSnap by vm.avatar.snapshot.collectAsState()
+    val isDark = FoldLedgerColors.isDark
+    var stageOrigin by remember { mutableStateOf(Offset.Zero) }
+    var stageBounds by remember { mutableStateOf(Rect.Zero) }
+    var thinkingAnchor by remember { mutableStateOf<Rect?>(null) }
+    var liveAvatarReady by remember { mutableStateOf(false) }
     var cloud by remember { mutableStateOf(false) }
     val reminders by remember(ai) { ai.reminders() }.collectAsState(emptyMap())
+    LaunchedEffect(vm.open, f.setup) {
+        if (vm.open && !f.setup) {
+            vm.onUserInteract()
+            vm.avatar.resumeTimers()
+        } else {
+            vm.avatar.suspendTimers()
+        }
+    }
+    LaunchedEffect(vm.busy, vm.pending) {
+        if (!vm.busy && vm.pending == null) {
+            thinkingAnchor = null
+            f.thinkingAnchor = null
+        }
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }.distinctUntilChanged().collect { scrolling ->
+            if (scrolling) vm.onUserInteract()
+        }
+    }
     LaunchedEffect(f.setup) {
         if (!f.setup) cloud = withContext(Dispatchers.IO) {
             try { container.aiVault.read().key.isNotBlank() } catch (_: Clarify) { false }
@@ -214,7 +246,7 @@ internal fun Conversation(f: Flight, container: AppContainer, split: Boolean) {
             f.answer.snapTo(0f)
             // Once the welcome surface has faded, never resurrect its logo for a slow response.
             val ready=withTimeoutOrNull(350) {
-                snapshotFlow { f.anchors[Stop.AVATAR] }.first { it!=null }
+                snapshotFlow { f.anchors[Stop.AVATAR] ?: f.thinkingAnchor }.first { it!=null }
             }
             if (ready!=null) f.answer.animateTo(1f,FoldLedgerMotion.flight())
             f.responding = false
@@ -241,22 +273,38 @@ internal fun Conversation(f: Flight, container: AppContainer, split: Boolean) {
                 Text("下拉查看历史记录",Modifier.clickable { past() }.padding(8.dp),color=Ink.label,fontSize=12.sp)
             SmallAction(PreviewIconKey.SETTINGS,"模型配置",::setup)
         }
-        Box(Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth().clipToBounds()
+                .onGloballyPositioned { coords ->
+                    stageOrigin = coords.positionInRoot()
+                    stageBounds = Rect(coords.positionInRoot(), coords.size.toSize())
+                },
+            contentAlignment = Alignment.Center,
+        ) {
             val welcome = vm.welcome
+            val welcomeAvatarSize = if (ime > 0 && split) {
+                BloubAvatarTokens.welcomeAvatarSplitImeSize
+            } else if (ime > 0) {
+                BloubAvatarTokens.welcomeAvatarImeSize
+            } else {
+                BloubAvatarTokens.welcomeAvatarSize
+            }
             val transition by animateFloatAsState(if (showStream) 1f else 0f, FoldLedgerMotion.flight(),label="welcome")
             if (welcome != null && (!showStream || transition < 1f)) {
                 val canPull = groups.orEmpty().keys.any { it != today }
                 Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
                     .fillMaxHeight(if (split || ime > 0) 1f else .85f).pointerInput(canPull) {
                     var distance = 0f
-                    detectVerticalDragGestures(onDragStart = { distance=0f }, onDragEnd = {
+                    detectVerticalDragGestures(onDragStart = { distance=0f; vm.onUserInteract() }, onDragEnd = {
                         if (canPull && distance > 48.dp.toPx()) past()
                     }) { _, dy -> distance += dy }
                 }.graphicsLayer { alpha = 1f-transition; translationY = -size.height * .16f * transition },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(if (ime>0) 9.dp else 18.dp,Alignment.CenterVertically)) {
-                    Canvas(Modifier.size(if (ime > 0 && split) 50.dp else if (ime > 0) 68.dp else 104.dp).flightAnchor(Stop.WELCOME)) {
-                        if (!f.moving && (!f.responding || f.anchors[Stop.AVATAR]==null)) drawFriend(home=0f)
+                    Canvas(Modifier.size(welcomeAvatarSize).flightAnchor(Stop.WELCOME)) {
+                        if (!f.moving && (!f.responding || f.anchors[Stop.AVATAR]==null) && !liveAvatarReady) {
+                            drawBloubStaticFrame(state = avatarSnap.state, isDark = isDark)
+                        }
                     }
                     Text(welcome.greeting, color=Ink.ink, fontSize=19.sp, fontWeight=FontWeight.SemiBold,
                         maxLines=1,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center)
@@ -267,7 +315,10 @@ internal fun Conversation(f: Flight, container: AppContainer, split: Boolean) {
                             val share = prompt.length + 2f // horizontal padding is about two glyphs
                             Text(prompt,Modifier.weight(share,fill=false).clip(CircleShape)
                                 .background(if (split) Ink.canvas else RedesignTokens.SheetSurface)
-                                .border(1.dp,Ink.outline,CircleShape).clickable(enabled=vm.draft.isBlank() && !showStream) { submit(prompt) }
+                                .border(1.dp,Ink.outline,CircleShape).clickable(enabled=vm.draft.isBlank() && !showStream) {
+                                    vm.onUserInteract()
+                                    submit(prompt)
+                                }
                                 .padding(horizontal=12.dp,vertical=9.dp),maxLines=1,overflow=TextOverflow.Ellipsis,
                                 fontSize=13.sp,lineHeight=18.sp,color=Ink.secondary)
                         }
@@ -282,12 +333,40 @@ internal fun Conversation(f: Flight, container: AppContainer, split: Boolean) {
                     if (vm.busy || vm.pending != null) {
                         item("progress") {
                             val proposal = vm.pending
-                            Column(Modifier.fillMaxWidth().padding(vertical=6.dp)) {
-                                Text(proposal?.text ?: engineStatus.takeIf { device!=null && it.isNotEmpty() } ?: "处理中…",
-                                    color=Ink.secondary,fontSize=14.sp)
-                                if (proposal != null) Row {
-                                    Link("取消") { vm.pending = null }
-                                    Link("确认入账") { vm.run(container,vm.proposalText,proposal.id) { confirm(proposal.id) } }
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical=6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Box(
+                                    Modifier.size(BloubAvatarTokens.chatAvatarSize)
+                                        .onGloballyPositioned { coords ->
+                                            val bounds = Rect(coords.positionInRoot(), coords.size.toSize())
+                                            val clipped = coords.boundsInRoot()
+                                            val resolved = if (clipped.isEmpty || clipped.height < bounds.height * .96f) null else bounds
+                                            thinkingAnchor = resolved
+                                            f.thinkingAnchor = resolved
+                                        }
+                                ) {
+                                    if (!f.moving && !f.responding && !liveAvatarReady) {
+                                        AgentAvatarStaticFrame(
+                                            state = avatarSnap.state,
+                                            size = BloubAvatarTokens.chatAvatarSize,
+                                            themeDark = isDark,
+                                        )
+                                    }
+                                }
+                                Column(Modifier.weight(1f).padding(top = 6.dp)) {
+                                    Text(proposal?.text ?: engineStatus.takeIf { device!=null && it.isNotEmpty() } ?: "处理中…",
+                                        color=Ink.secondary,fontSize=14.sp)
+                                    if (proposal != null) Row {
+                                        Link("取消") { vm.cancelPendingProposal() }
+                                        Link("确认入账") {
+                                            vm.run(container, vm.proposalText, proposal.id, isConfirmation = true) {
+                                                confirm(proposal.id)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -310,7 +389,13 @@ internal fun Conversation(f: Flight, container: AppContainer, split: Boolean) {
                                 val last = m.id==latest?.id && !vm.busy && vm.pending==null
                                 val original = rows.getOrNull(index+1)?.takeIf { it.requestId==m.requestId }?.text
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    Avatar(f,last && (!f.responding || f.firstRequest==m.requestId))
+                                    Avatar(
+                                        f = f,
+                                        active = last && (!f.responding || f.firstRequest==m.requestId),
+                                        state = if (last) avatarSnap.state else AgentAvatarState.IDLE,
+                                        isDark = isDark,
+                                        hideForLiveWebGl = last && liveAvatarReady,
+                                    )
                                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(7.dp)) {
                                         Reply(f,container,m,latest?.id,reminders,latestWrites,split)
                                         if (shouldShowCloudPrompt(device, last, m, original)) {
@@ -338,6 +423,42 @@ internal fun Conversation(f: Flight, container: AppContainer, split: Boolean) {
                         0f to paper.copy(alpha=0f), .45f to paper.copy(alpha=.68f), .76f to paper.copy(alpha=.97f), 1f to paper
                     )))
             }
+
+            // Strictly ONE WebGL AgentAvatar instance outside LazyColumn; repositions to active slot and never recreates.
+            val density = LocalDensity.current
+            val edgeDp = if (split) ChatMetrics.panelFade else ChatMetrics.fadeHeight
+            val topEdgePx = if (showStream) with(density) { edgeDp.toPx() } else 0f
+            val bottomEdgePx = if (showStream && split) with(density) { edgeDp.toPx() } else 0f
+            val rawAnchor = when {
+                !showStream -> f.anchors[Stop.WELCOME]
+                vm.busy || vm.pending != null -> thinkingAnchor
+                else -> f.anchors[Stop.AVATAR]
+            }
+            val inStage = rawAnchor != null && !stageBounds.isEmpty &&
+                rawAnchor.top >= stageBounds.top + topEdgePx - 1f &&
+                rawAnchor.bottom <= stageBounds.bottom - bottomEdgePx + 1f &&
+                rawAnchor.left >= stageBounds.left - 1f &&
+                rawAnchor.right <= stageBounds.right + 1f
+            val liveVisible = vm.open && !f.setup && !f.moving && !f.responding && inStage
+            val liveSize = if (!showStream) welcomeAvatarSize else BloubAvatarTokens.chatAvatarSize
+            val offsetX = if (rawAnchor != null) (rawAnchor.left - stageOrigin.x).roundToInt() else 0
+            val offsetY = if (rawAnchor != null) (rawAnchor.top - stageOrigin.y).roundToInt() else 0
+            AgentAvatar(
+                state = avatarSnap.state,
+                size = liveSize,
+                gesture = avatarSnap.gesture,
+                gestureSeq = avatarSnap.gestureSeq,
+                follow = avatarSnap.follow,
+                paused = !liveVisible,
+                themeDark = isDark,
+                onRenderStatus = { status ->
+                    liveAvatarReady = (status == com.foldledger.app.ui.ai.BloubRenderStatus.READY)
+                },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(offsetX, offsetY) }
+                    .alpha(if (liveVisible) 1f else 0f),
+            )
         }
         if (vm.error.isNotBlank()) Text(vm.error,Modifier.clickable { vm.error="" }.padding(8.dp),color=RedesignTokens.DangerRed,fontSize=13.sp)
         ChatComposer(f,split) { submit(vm.draft.trim()) }
@@ -356,8 +477,8 @@ internal fun ChatComposer(f: Flight, split: Boolean, send: () -> Unit) {
         .then(surface).heightIn(min=ChatMetrics.inputHeight(split)).testTag("ai_composer")
         .padding(start=16.dp,end=ChatMetrics.sendInset),
         verticalAlignment=Alignment.CenterVertically) {
-        BasicTextField(vm.draft,{ vm.draft=it.take(1000) },Modifier.weight(1f).testTag("ai_input")
-            .onFocusChanged { focused = it.isFocused }.semantics { contentDescription="记账或查账" }
+        BasicTextField(vm.draft,{ vm.draft=it.take(1000); vm.onUserInteract() },Modifier.weight(1f).testTag("ai_input")
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) vm.onUserInteract() }.semantics { contentDescription="记账或查账" }
             .padding(end=8.dp,top=6.dp,bottom=6.dp),maxLines=3,
             textStyle=TextStyle(color=Ink.ink,fontSize=15.sp,lineHeight=21.sp),cursorBrush=SolidColor(Ink.ink),
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),keyboardActions=KeyboardActions(onSend={ send() }),
@@ -395,9 +516,17 @@ private fun UserBubble(text:String) {
 }
 
 @Composable
-private fun Avatar(f: Flight, active: Boolean) {
-    Canvas(Modifier.size(36.dp).flightAnchor(Stop.AVATAR,active)) {
-        if (!active || (!f.moving && !f.responding)) drawFriend(home=0f)
+private fun Avatar(
+    f: Flight,
+    active: Boolean,
+    state: AgentAvatarState,
+    isDark: Boolean,
+    hideForLiveWebGl: Boolean = false,
+) {
+    Canvas(Modifier.size(BloubAvatarTokens.chatAvatarSize).flightAnchor(Stop.AVATAR,active)) {
+        if ((!active || (!f.moving && !f.responding)) && !hideForLiveWebGl) {
+            drawBloubStaticFrame(state = state, isDark = isDark)
+        }
     }
 }
 
@@ -484,7 +613,7 @@ private fun Reply(f: Flight, container: AppContainer, m: ChatMessage, revision: 
                 else Modifier
                 Column(Modifier.fillMaxWidth().then(card)) {
                     if (!split) Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.line))
-                    Row(Modifier.fillMaxWidth().clickable { f.detail=tx }.padding(vertical=5.dp),
+                    Row(Modifier.fillMaxWidth().clickable { vm.onUserInteract(); f.detail=tx }.padding(vertical=5.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         com.foldledger.app.ui.ledger.TransactionIconBadge(tx, 30.dp)
                         Column(Modifier.weight(1f)) {
@@ -516,8 +645,8 @@ private fun Reply(f: Flight, container: AppContainer, m: ChatMessage, revision: 
                                 Link("取消") { editing=false }
                             } else {
                                 Text(tx.subCategory ?: tx.primaryCategory,Modifier.weight(1f),color=Ink.label,fontSize=12.sp)
-                                CardAction("微调") { editing=true }
-                                CardAction("撤销") { vm.run(container,"撤销这笔") { changeCard(m.requestId,tx.id,null) } }
+                                CardAction("微调") { vm.onUserInteract(); editing=true }
+                                CardAction("撤销") { vm.onUserInteract(); vm.run(container,"撤销这笔") { changeCard(m.requestId,tx.id,null) } }
                             }
                         }
                         }

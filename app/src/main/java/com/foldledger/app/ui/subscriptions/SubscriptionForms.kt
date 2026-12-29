@@ -63,6 +63,7 @@ import com.foldledger.app.ui.components.LocalFeedbackController
 import com.foldledger.app.ui.components.FoldLedgerInputField
 import com.foldledger.app.ui.components.FoldLedgerPickerField
 import com.foldledger.app.ui.components.OverlaySize
+import com.foldledger.app.ui.components.foldConcentricSelection
 import com.foldledger.app.ui.components.foldInteractionLayer
 import com.foldledger.app.ui.designpreview.PreviewCategory
 import com.foldledger.app.ui.designpreview.PreviewIconKey
@@ -83,6 +84,7 @@ internal fun SubscriptionRenewalSheet(
     busy: Boolean,
     issue: String?,
     open: Boolean = true,
+    onBack: (() -> Unit)? = null,
     dismiss: () -> Unit
 ) {
     var linkMode by rememberSaveable(row.id, row.nextDueDay) { mutableStateOf(false) }
@@ -117,7 +119,7 @@ internal fun SubscriptionRenewalSheet(
 
     val guardedDismiss = { if (!busy) dismiss() }
     FoldLedgerModalContainer(onDismissRequest = guardedDismiss, size = OverlaySize.FORM, open = open) {
-        FoldLedgerModalHeader("续费记账", onClose = guardedDismiss)
+        FoldLedgerModalHeader("续费记账", onClose = guardedDismiss, onBack = onBack)
         FoldLedgerCard(level = FoldLedgerCardLevel.Inset) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -204,8 +206,11 @@ internal fun SubscriptionRenewalSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(itemShape)
-                                .background(if (selectedRow) FoldLedgerColors.WarmSelectedWash else FoldLedgerColors.WarmSoftSurface)
+                                .foldConcentricSelection(
+                                    selected = selectedRow,
+                                    shape = itemShape,
+                                    idle = FoldLedgerColors.PillSurface
+                                )
                                 .foldInteractionLayer(rowSource)
                                 .clickable(rowSource, indication = null, role = Role.RadioButton) {
                                     feedback?.perform(feedbackView, FeedbackCue.Tick)
