@@ -33,7 +33,10 @@ internal class AndroidBetaVault(context: Context) : BetaVault {
 
 internal class UpdateRepository(
     private val vault: BetaVault,
-    private val github: UpdateSource = GitHubReleaseUpdateSource(BuildConfig.GITHUB_UPDATE_REPO),
+    private val github: UpdateSource = PublicGatewayUpdateSource(
+        BuildConfig.PUBLIC_UPDATE_GATEWAY_URL,
+        GitHubReleaseUpdateSource(BuildConfig.GITHUB_UPDATE_REPO)
+    ),
     private val proxy: (String) -> UpdateSource = { PgyerProxyUpdateSource(BuildConfig.BETA_UPDATE_PROXY_URL, it) }
 ) : UpdateSource {
     private val enabled = MutableStateFlow(false)

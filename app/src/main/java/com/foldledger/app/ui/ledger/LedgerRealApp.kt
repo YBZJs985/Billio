@@ -974,6 +974,16 @@ fun LedgerRealApp(
     val isExpandedOrMediumForm = posture !is com.foldledger.app.core.adaptive.FoldingPosture.Flat || configuration.screenWidthDp >= 560
     val effectiveBillRowDensity = layout.billRowDensity
         ?: BillRowDensity.defaultForDevice(isFoldableHardware, isExpandedOrMediumForm)
+    val storedIncomePref by remember(appContainer) {
+        appContainer.preferencesRepository.incomeVisible.map { Pair(true, it) }
+    }.collectAsStateWithLifecycle(initialValue = Pair(false, null))
+    val syncedIncomeVisible = storedIncomePref.second ?: !uiState.assetPortfolio.prefs.hidden
+    val globalIncomeReveal = com.foldledger.app.ui.designpreview.redesign.rememberPersistedPrivacyReveal(
+        loaded = storedIncomePref.first,
+        syncedValue = syncedIncomeVisible
+    ) { next ->
+        runCatching { appContainer.preferencesRepository.setIncomeVisible(next) }
+    }
     CompositionLocalProvider(
         androidx.compose.foundation.LocalIndication provides com.foldledger.app.ui.components.QuietIndication,
         LocalDisplayCutoutInfo provides localCutoutInfo,
@@ -983,6 +993,8 @@ fun LedgerRealApp(
         com.foldledger.app.ui.insights.LocalBudgetPeriod provides sharedBudget,
         LocalFusion provides controls,
         LocalBillRowDensity provides effectiveBillRowDensity,
+        com.foldledger.app.ui.designpreview.redesign.LocalGlobalIncomeReveal provides globalIncomeReveal,
+        com.foldledger.app.ui.designpreview.redesign.LocalGlobalIncomeVisible provides globalIncomeReveal.value,
         LocalBillRefundAction provides openRefunds,
         LocalBillSubscriptionAction provides billSubscription,
         LocalBillLifecycleAction provides billLifecycle,

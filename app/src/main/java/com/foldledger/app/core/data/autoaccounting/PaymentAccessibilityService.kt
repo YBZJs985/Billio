@@ -902,9 +902,11 @@ open class PaymentAccessibilityService : AccessibilityService() {
                     notifyPending(trace)
                     return@launch
                 }
-                if (mode == AutoAccountingMode.SILENT) {
+                val transitAutoSilent = TransitAutoDebit.shouldAutoSilent(record, mode)
+                if (mode == AutoAccountingMode.SILENT || transitAutoSilent) {
                     // 银行卡通知先到：短暂等待电商/商户回执补全“消费内容”和分类，再统一无感入账。
-                    if (record.sourcePackage == PaymentSource.BANK_CARD.packageName &&
+                    if (mode == AutoAccountingMode.SILENT &&
+                        record.sourcePackage == PaymentSource.BANK_CARD.packageName &&
                         record.merchant == null && record.possibleId == null && record.suggestedNote.isBlank()) {
                         awaitBankEnrichment(record.id)
                     }
@@ -916,7 +918,11 @@ open class PaymentAccessibilityService : AccessibilityService() {
                     } else {
                         val receipt = container.autoAccounting.confirmSilently(record.id)
                         if (receipt != null) {
-                            diagnostics.log(trace, PaymentStep.ACTION, "独立交易 · 无感记账已完成")
+                            diagnostics.log(
+                                trace,
+                                PaymentStep.ACTION,
+                                if (transitAutoSilent && mode != AutoAccountingMode.SILENT) "交通扣款 · 无感记账已完成" else "独立交易 · 无感记账已完成"
+                            )
                             val popupStyle = prefs.paymentPopupStyle.first()
                             val canUseWindow = diagnostics.connectedService === this@PaymentAccessibilityService &&
                                 screenAvailable()

@@ -92,6 +92,34 @@ internal class PaymentRecognitionEngine(
         val nearby = rows.candidates(time - SEARCH_MS, time + SEARCH_MS)
         val possible = nearby.filter { compatible(it, s, trade) }
         val exactAmountPossible = possible.filter { sameExactAmount(it, s) }
+        // 杭州市民卡/地铁公交跨渠道同额回执（如市民卡/NFC 与支付宝/微信/银行卡免密通知并发）120 秒内自动去重归并，
+        // 防止重复无感入账或二次弹出“疑似重复”打扰；同渠道连续刷两次（如替家人刷一次）不误吞。
+        if (TransitAutoDebit.isHangzhouTransitSignal(s)) {
+            val transitDuplicate = nearby.firstOrNull { row ->
+                row.linkedId == null &&
+                    row.status != PendingAutoRecordStatus.DISMISSED &&
+                    row.status != PendingAutoRecordStatus.DUPLICATE_SKIPPED &&
+                    kotlin.math.abs(row.detectedAtEpochMs - time) <= TRANSIT_CROSS_CHANNEL_MS &&
+                    sameExactAmount(row, s) &&
+                    TransitAutoDebit.isHangzhouTransitRecord(row) &&
+                    (row.sourcePackage != s.sourcePackage ||
+                        row.ruleId.startsWith("transit-") != s.ruleId.startsWith("transit-"))
+            }
+            if (transitDuplicate != null) {
+                if (transitDuplicate.status == PendingAutoRecordStatus.PENDING) {
+                    val merged = transitDuplicate.copy(
+                        merchant = transitDuplicate.merchant ?: s.merchant,
+                        paymentChannel = transitDuplicate.paymentChannel ?: s.paymentChannel,
+                        viaPackage = transitDuplicate.viaPackage ?: s.viaPackage,
+                        tradeKey = transitDuplicate.tradeKey ?: trade,
+                        updatedAtEpochMs = clock()
+                    )
+                    if (merged != transitDuplicate) rows.updateEvidence(merged)
+                    return@withTransaction Decision(Reason.MATCH, merged)
+                }
+                return@withTransaction Decision(Reason.MATCH)
+            }
+        }
         // 银行卡/微信/支付宝动账与电商回执是同一笔交易的两半证据：
         // 1) 同额 10 分钟窗唯一候选自动融合（补齐商户、商品、支付渠道与推荐分类）；
         // 2) 30 秒内跨渠道层级小额随机立减（上游订单价 > 下游实付价，差额 0.01~5.00 元且 <30%）自动合并为下游实付。
@@ -314,6 +342,7 @@ internal class PaymentRecognitionEngine(
 
     private companion object {
         const val SEARCH_MS = 10 * 60_000L
+        const val TRANSIT_CROSS_CHANNEL_MS = 120_000L
         const val DISCOUNT_WINDOW_MS = 30_000L
         const val AUTO_MERGE_DISCOUNT_MINOR = 500L
         const val MAX_REVIEW_DISCOUNT_MINOR = 5_000L

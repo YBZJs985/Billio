@@ -112,4 +112,33 @@ class UpdateCardTest {
     @Test @Config(qualifiers="w360dp-h780dp") fun cover()=exercise()
     @Test @Config(qualifiers="w1182dp-h836dp-land") fun wide()=exercise()
     @Test @Config(qualifiers="w836dp-h1182dp") fun tall()=exercise()
+
+    @Test fun tieredDeliveryCardLabels() {
+        val mode = mutableStateOf(com.foldledger.app.core.update.UpdateDeliveryMode.PGYER_WEB)
+        rule.setContent {
+            UpgradeCard(
+                version = "0.1.103",
+                size = 57062543,
+                notes = "优化更新分发",
+                loading = null,
+                required = false,
+                failed = false,
+                permission = false,
+                installed = false,
+                error = null,
+                onClose = {},
+                onSkip = {},
+                pageUrl = "https://www.pgyer.com/billiozhediejizhang",
+                backupUrl = "https://wwbqm.lanzouv.com/b019whc70f",
+                backupCode = "9cf3",
+                deliveryMode = mode.value
+            ) {}
+        }
+        rule.onNodeWithText("前往高速下载页").assertIsDisplayed()
+        rule.onNodeWithText("蓝奏云备用下载（密码 9cf3）").assertIsDisplayed()
+
+        mode.value = com.foldledger.app.core.update.UpdateDeliveryMode.LANZOU_BACKUP
+        rule.onNodeWithText("蓝奏云高速下载（密码 9cf3）").assertIsDisplayed()
+        rule.onNodeWithText("蓝奏云备用下载（密码 9cf3）").assertDoesNotExist()
+    }
 }

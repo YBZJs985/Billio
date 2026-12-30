@@ -54,8 +54,9 @@ class PaymentNoticeListener : NotificationListenerService() {
         val source = PaymentSource.fromPackage(pkg)
         val issuer = creditIssuers[pkg]
         val bank = BankNoticeParser.isBankNoticePackage(pkg)
+        val transit = TransitAutoDebit.isTransitNoticePackage(pkg)
         if (com.foldledger.app.BuildConfig.BUILD_TYPE == "paymentLab" && pkg != "lab.billio.wallet") return
-        if (source != PaymentSource.WECHAT && source != PaymentSource.ALIPAY && !bank && issuer == null && pkg !in ShoppingReceipt.packages && pkg != IncomeNotice.FISH) {
+        if (source != PaymentSource.WECHAT && source != PaymentSource.ALIPAY && !bank && !transit && issuer == null && pkg !in ShoppingReceipt.packages && pkg != IncomeNotice.FISH) {
             if (pkg in MerchantReceipts.apps && diagnostics.capture.accepts(pkg) && connectedAt != 0L &&
                 sbn.user == Process.myUserHandle() && authorized(this) && sbn.postTime >= connectedAt &&
                 (Build.VERSION.SDK_INT < 29 || isTrustedDelegatedSender(pkg, sbn.opPkg))) {
@@ -77,6 +78,10 @@ class PaymentNoticeListener : NotificationListenerService() {
         if (pkg == ShoppingReceipt.PDD && Build.VERSION.SDK_INT >= 29 && n.shortcutId != null) return
         if (PaymentNoticeParser.isNew(n, sbn.postTime, System.currentTimeMillis(), connectedAt, true) &&
             n.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0 && authorized(this)) {
+            if (transit) {
+                handleTransitNotice(pkg, sbn)
+                return
+            }
             val title = n.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
             if (pkg == IncomeNotice.FISH || bank || source == PaymentSource.ALIPAY) {
                 val income = if ((Build.VERSION.SDK_INT < 29 || n.shortcutId == null) &&
@@ -119,7 +124,7 @@ class PaymentNoticeListener : NotificationListenerService() {
                 if (issuer == null) return
             }
             val trusted = when {
-                bank && BankNoticeParser.isSms(pkg) -> title.matches(Regex("""(?:\+?86)?955\d{2}"""))
+                bank && BankNoticeParser.isSms(pkg) -> title.matches(Regex("""(?:\+?86)?95[35]\d{2}"""))
                 issuer != null -> title in setOf("京东白条", "白条", "抖音月付", "美团月付", "还款成功", "京东金融", "京东", "抖音", "美团") || title.startsWith(issuer) || title.startsWith("京东白条")
                 bank -> true
                 source == PaymentSource.WECHAT -> title.replace(Regex("""^[\[【(（]\d+条[\]】)）]\s*"""), "") in
@@ -146,7 +151,35 @@ class PaymentNoticeListener : NotificationListenerService() {
             routeNotice(sbn, pkg, source, issuer, bank, title, body)
             return
         }
-        if (pkg != ShoppingReceipt.PDD && pkg != IncomeNotice.FISH) routeNotice(sbn, pkg, source, issuer, bank, "", null)
+        if (pkg != ShoppingReceipt.PDD && pkg != IncomeNotice.FISH && !transit) routeNotice(sbn, pkg, source, issuer, bank, "", null)
+    }
+
+    private fun handleTransitNotice(pkg: String, sbn: StatusBarNotification) {
+        var trace = DiagnosticTrace(DiagnosticOrigin.LIVE)
+        scope.launch {
+            try {
+                if (!authorized(this@PaymentNoticeListener)) return@launch
+                val enabled = container.preferencesRepository.enabledPaymentSources.first()
+                val effectiveSource = TransitAutoDebit.resolveEffectiveSource(enabled) ?: return@launch
+                val now = System.currentTimeMillis()
+                val created = sbn.notification.`when`
+                trace = captureNotice(sbn, "交通扣款候选", true, null)
+                val (reason, evidence) = TransitAutoDebit.readNotification(pkg, sbn.notification, sbn.postTime, now, connectedAt, true)
+                diagnostics.noticeDetail(trace, sbn.notification, evidence != null)
+                if (diagnostics.capture.accepts(pkg) || evidence != null) {
+                    diagnostics.log(trace, PaymentStep.RULE, "交通扣款通知 · " +
+                        if (evidence == null) "未入队 · $reason"
+                        else "$reason facts[商户=${evidence.merchant};渠道=${evidence.paymentChannel};金额=***]")
+                }
+                if (evidence == null) return@launch
+                val signal = evidence.toSignal(effectiveSource, "${sbn.key}:$created:${sbn.postTime}", sbn.postTime)
+                val service = diagnostics.connectedService
+                if (service != null) service.receiveDirectNotice(signal, trace)
+                else deliverWithoutAccessibility(signal, trace)
+            } catch (error: RuntimeException) {
+                diagnostics.error(trace, "核对交通扣款通知", error)
+            }
+        }
     }
 
     private fun routeNotice(sbn: StatusBarNotification, pkg: String, source: PaymentSource?, issuer: String?,
@@ -284,8 +317,9 @@ class PaymentNoticeListener : NotificationListenerService() {
             diagnostics.logFeedbackRule(trace, signal.ruleId)
             diagnostics.log(trace, PaymentStep.DEDUP, decision.summary)
             val record = decision.row ?: return
-            if (source != PaymentSource.MERCHANT_APP &&
-                container.preferencesRepository.autoAccountingMode.first() == AutoAccountingMode.SILENT) {
+            val mode = container.preferencesRepository.autoAccountingMode.first()
+            val autoSilent = mode == AutoAccountingMode.SILENT || TransitAutoDebit.shouldAutoSilent(record, mode)
+            if (source != PaymentSource.MERCHANT_APP && autoSilent) {
                 val missingMerchant = record.merchant.isNullOrBlank() && record.suggestedNote.isBlank() && record.amountMinor > 0L
                 if (missingMerchant) {
                     diagnostics.log(trace, PaymentStep.ACTION, "未识别到商户名称，保留待确认并转备用通知")
@@ -293,8 +327,9 @@ class PaymentNoticeListener : NotificationListenerService() {
                 } else {
                     val receipt = container.autoAccounting.confirmSilently(record.id)
                     if (receipt != null) {
-                        diagnostics.log(trace, PaymentStep.ACTION, "无无障碍服务，无感记账已完成")
-                        diagnostics.journalNotice("支付通知 · 无感记账已完成")
+                        val silentTag = if (mode != AutoAccountingMode.SILENT) "交通自动无感记账已完成" else "无无障碍服务，无感记账已完成"
+                        diagnostics.log(trace, PaymentStep.ACTION, silentTag)
+                        diagnostics.journalNotice("支付通知 · $silentTag")
                         PaymentAccessibilityService.postSavedNotification(this, receipt)
                         return
                     }

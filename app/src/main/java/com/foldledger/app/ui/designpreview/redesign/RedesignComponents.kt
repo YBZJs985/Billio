@@ -4,6 +4,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.foldledger.app.ui.components.LocalMonthExpanded
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
@@ -287,7 +289,57 @@ fun RedesignCircleIconButton(
 }
 
 internal val LocalIncomeReveal = compositionLocalOf<MutableState<Boolean>?> { null }
+internal val LocalGlobalIncomeReveal = compositionLocalOf<MutableState<Boolean>?> { null }
+internal val LocalGlobalIncomeVisible = compositionLocalOf { false }
 internal val LocalHeroBarsState = compositionLocalOf<Pair<Boolean, () -> Unit>?> { null }
+
+private class PersistedPrivacyState(
+    private val backing: MutableState<Boolean>,
+    private val onToggle: (Boolean) -> Unit
+) : MutableState<Boolean> {
+    override var value: Boolean
+        get() = backing.value
+        set(next) {
+            backing.value = next
+            onToggle(next)
+        }
+    override operator fun component1(): Boolean = value
+    override operator fun component2(): (Boolean) -> Unit = { value = it }
+}
+
+/**
+ * 全局小眼睛隐私状态：
+ * - 首帧持久化未读出前保守返回 false，杜绝冷启动明文闪烁；
+ * - 快速连点时通过 pendingWrites 计数器抑制过期中间异步回流，避免状态回跳。
+ */
+@Composable
+internal fun rememberPersistedPrivacyReveal(
+    loaded: Boolean,
+    syncedValue: Boolean,
+    onPersist: suspend (Boolean) -> Unit
+): MutableState<Boolean> {
+    val scope = rememberCoroutineScope()
+    val backing = remember { mutableStateOf(false) }
+    val pendingWrites = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    val latestPersist by androidx.compose.runtime.rememberUpdatedState(onPersist)
+    LaunchedEffect(loaded, syncedValue) {
+        if (loaded && pendingWrites.get() == 0) {
+            backing.value = syncedValue
+        }
+    }
+    return remember(scope, backing) {
+        PersistedPrivacyState(backing) { next ->
+            pendingWrites.incrementAndGet()
+            scope.launch {
+                try {
+                    latestPersist(next)
+                } finally {
+                    pendingWrites.decrementAndGet()
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun PrivacyEye(
@@ -490,6 +542,8 @@ fun RedesignMonthlyHero(
                 }
             }
             // 小眼睛移至「收入」左侧，远离右下角歪头 Logo；收入与结余在隐藏/显示态下共用固定行高
+            val heroAssets = com.foldledger.app.ui.assets.LocalAssets.current
+            val eyeScope = rememberCoroutineScope()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -497,7 +551,13 @@ fun RedesignMonthlyHero(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 10.dp)
             ) {
-                PrivacyEye(reveal.value, secondary, "收入", "income_visibility", onDark = true) { reveal.value = !reveal.value }
+                PrivacyEye(reveal.value, secondary, "收入", "income_visibility", onDark = true) {
+                    val nextVisible = !reveal.value
+                    reveal.value = nextVisible
+                    if (heroAssets != null) {
+                        eyeScope.launch { heroAssets.repo.preferences { it.copy(hidden = !nextVisible) } }
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .weight(1f, fill = false)

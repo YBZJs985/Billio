@@ -82,4 +82,49 @@ class UpdateBehaviorTest {
         model.dismiss()
         assertTrue(model.state.value is UpdateState.Ready)
     }
+
+    @Test fun gatewayClaimSwitchesToWebAndBackupOnBreaker() {
+        val gatewayRelease = UpdateRelease(
+            versionCode = next,
+            versionName = "0.1.103",
+            notes = "优化更新分发",
+            downloadUrl = URL("https://www.pgyer.com/billiozhediejizhang"),
+            sizeBytes = 57062543,
+            required = false,
+            channel = UpdateChannel.PUBLIC_GATEWAY,
+            releasePage = "https://www.pgyer.com/billiozhediejizhang",
+            backupUrl = "https://wwbqm.lanzouv.com/b019whc70f",
+            backupCode = "9cf3",
+            deliveryMode = UpdateDeliveryMode.IN_APP_DIRECT,
+            claimUrl = "https://billio-updates.pages.dev/public-claim",
+            webDownloadUrl = "https://www.pgyer.com/billiozhediejizhang"
+        )
+        var nextClaim: PublicClaimResult = PublicClaimResult.ExternalWeb(
+            url = "https://www.pgyer.com/billiozhediejizhang",
+            clipboardCode = null,
+            isBackup = false
+        )
+        val model = AppUpdateViewModel(app, UpdateSource { gatewayRelease }) { _, _ -> nextClaim }
+        model.check(); idle()
+        val offer = model.state.value as UpdateState.Offer
+        model.download(offer.release); idle()
+
+        val webReq = model.externalDownload.value!!
+        assertEquals("https://www.pgyer.com/billiozhediejizhang", webReq.url)
+        assertFalse(webReq.isBackup)
+        assertEquals(UpdateDeliveryMode.PGYER_WEB, (model.state.value as UpdateState.Offer).release.deliveryMode)
+        model.consumeExternalDownload()
+
+        nextClaim = PublicClaimResult.ExternalWeb(
+            url = "https://wwbqm.lanzouv.com/b019whc70f",
+            clipboardCode = "9cf3",
+            isBackup = true
+        )
+        model.download((model.state.value as UpdateState.Offer).release); idle()
+        val backupReq = model.externalDownload.value!!
+        assertEquals("https://wwbqm.lanzouv.com/b019whc70f", backupReq.url)
+        assertEquals("9cf3", backupReq.clipboardCode)
+        assertTrue(backupReq.isBackup)
+        assertEquals(UpdateDeliveryMode.LANZOU_BACKUP, (model.state.value as UpdateState.Offer).release.deliveryMode)
+    }
 }

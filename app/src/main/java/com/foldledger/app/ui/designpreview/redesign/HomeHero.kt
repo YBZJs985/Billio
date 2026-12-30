@@ -119,8 +119,12 @@ private fun NetWorthContent(control: HomeHero, ui: AssetUi, compact: Boolean, na
     data.HeroAmount(data.netWorthMinor, size, primary, accountLink)
     Row(Modifier.fillMaxWidth().padding(top = 3.dp, bottom = 5.dp, end = if (footer) 0.dp else 48.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        PrivacyEye(!data.prefs.hidden, secondary, "资产", "hero_asset_privacy", onDark = true) {
-            scope.launch { ui.repo.preferences { it.copy(hidden = !it.hidden) } }
+        val globalReveal = LocalGlobalIncomeReveal.current ?: LocalIncomeReveal.current
+        val eyeShown = globalReveal?.value ?: !data.prefs.hidden
+        PrivacyEye(eyeShown, secondary, "资产", "hero_asset_privacy", onDark = true) {
+            val nextVisible = !eyeShown
+            globalReveal?.value = nextVisible
+            scope.launch { ui.repo.preferences { it.copy(hidden = !nextVisible) } }
         }
         Text("总资产", fontSize = 12.sp, color = secondary, maxLines = 1)
         data.HeroAmount(data.totalAssetsMinor, 12, secondary, Modifier.weight(1f, false))

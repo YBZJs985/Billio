@@ -33,7 +33,7 @@ internal object PaymentNoticeParser {
         "消费提醒", "消费通知", "付款提醒", "付款通知", "支付提醒", "支付通知",
         "扣款提醒", "扣款通知", "自动扣款提醒", "动账提醒", "动账通知",
         "花呗", "花呗支付", "花呗扣款", "花呗消费提醒", "花呗消费通知", "蚂蚁花呗",
-        "免密支付", "自动扣款"
+        "免密支付", "自动扣款", "乘车扣款", "公交乘车", "地铁乘车"
     )
     private val titleHints = setOf("支付", "付款", "支出", "扣款", "交易", "账单", "转账", "红包", "消费", "动账", "花呗")
     private val incoming = listOf("闲鱼交易收款", "钱款已打入", "卖出到账", "货款到账", "已入账", "成功收款", "收款成功", "收款到账", "已收款", "已收钱", "收到转账", "向您转账", "向你转账", "转账给您", "转账给你", "已到账", "转账到账",
@@ -59,6 +59,7 @@ internal object PaymentNoticeParser {
         "支付成功", "付款成功", "交易成功", "已支付", "已付款", "付款完成", "完成支付", "成功支付", "成功付款",
         "支出", "扣款成功", "已扣款", "代扣成功", "已代扣", "消费成功", "已消费", "花呗消费", "余额宝消费",
         "免密/自动扣款支付", "自动扣款支付", "免密扣款", "已自动扣款", "自动续费成功", "续费成功", "付款给",
+        "乘车扣款", "过闸扣款", "出站扣款", "刷卡扣款", "刷卡消费", "刷码乘车", "乘车支出", "乘车支付",
         "转账成功", "转账完成", "转账已成功", "已转账", "转账已发出", "转账给", "红包已发出", "红包已发送",
         "已向"
     ) + sentPacketMarkers
@@ -186,7 +187,8 @@ internal object PaymentNoticeParser {
                         listOf("支出", "消费", "付款", "支付", "扣款", "余额", "元").none { w -> it == w }
                 }
         }
-        if (found != null) return found
+        if (found != null) return TransitAutoDebit.normalizeHangzhouTransitMerchant(found)
+        TransitAutoDebit.extractHangzhouTransitMerchant(cleaned)?.let { return it }
         return listOf("美团外卖", "美团", "饿了么", "盒马", "瑞幸咖啡", "星巴克", "滴滴出行", "京东", "淘宝",
             "拼多多", "抖音", "携程", "12306", "麦当劳", "肯德基", "霸王茶姬", "喜茶", "奈雪", "蜜雪冰城").plus(MerchantReceipts.apps.values).firstOrNull { it in cleaned }
     }

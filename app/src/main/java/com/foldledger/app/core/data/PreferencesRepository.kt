@@ -39,6 +39,7 @@ interface UserPreferencesStore {
     val claimEntryEnabled: Flow<Boolean> get() = flowOf(false)
     val starterAssetsSeeded: Flow<Boolean> get() = flowOf(false)
     val netWorthHero: Flow<Boolean> get() = flowOf(false)
+    val incomeVisible: Flow<Boolean?> get() = flowOf(null)
     val heroBarsExpanded: Flow<Boolean> get() = flowOf(true)
     val themeMode: Flow<AppThemeMode> get() = flowOf(AppThemeMode.FOLLOW_SYSTEM)
     suspend fun replaceRunwaySettings(settings: RunwaySettings) = Unit
@@ -48,6 +49,7 @@ interface UserPreferencesStore {
     suspend fun setActiveLedgerId(ledgerId: Long) = Unit
     suspend fun markStarterAssetsSeeded() = Unit
     suspend fun toggleNetWorthHero() = Unit
+    suspend fun setIncomeVisible(visible: Boolean) = Unit
     suspend fun setHeroBarsExpanded(expanded: Boolean) = Unit
     suspend fun setThemeMode(mode: AppThemeMode) = Unit
 }
@@ -77,6 +79,7 @@ class PreferencesRepository(private val context: Context) : UserPreferencesStore
         val STARTER_ASSETS_SEEDED = booleanPreferencesKey("starter_assets_seeded")
         val ALLOW_NET_WORTH_HERO = booleanPreferencesKey("home_allow_net_worth_hero")
         val NET_WORTH_HERO = booleanPreferencesKey("home_net_worth_hero")
+        val INCOME_VISIBLE = booleanPreferencesKey("income_visible_global")
         val HERO_BARS_EXPANDED = booleanPreferencesKey("home_hero_bars_expanded")
         val THEME_MODE = stringPreferencesKey("app_theme_mode")
         val BILL_ROW_DENSITY = stringPreferencesKey("bill_row_density")
@@ -213,6 +216,12 @@ class PreferencesRepository(private val context: Context) : UserPreferencesStore
     }.distinctUntilChanged()
 
     override val netWorthHero = safeDataFlow.map { it[Keys.NET_WORTH_HERO] ?: false }.distinctUntilChanged()
+
+    override val incomeVisible: Flow<Boolean?> = safeDataFlow.map { it[Keys.INCOME_VISIBLE] }.distinctUntilChanged()
+
+    override suspend fun setIncomeVisible(visible: Boolean) {
+        context.settingsDataStore.edit { it[Keys.INCOME_VISIBLE] = visible }
+    }
 
     override suspend fun toggleNetWorthHero() {
         context.settingsDataStore.edit {

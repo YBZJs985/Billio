@@ -220,4 +220,76 @@ class UpdateSourceTest {
         next.check(98)
         assertEquals(3,publicCalls)
     }
+
+    @Test fun publicGatewayCheckAndClaimEnforceThreeTiers() = runBlocking {
+        val checkJson = JSONObject("""
+            {
+              "ok": true,
+              "hasUpdate": true,
+              "versionCode": 120,
+              "versionName": "0.1.103",
+              "updateLog": "新增杭州市民卡自动记账",
+              "fileSizeBytes": 57062543,
+              "forceUpdate": false,
+              "deliveryMode": "api_direct",
+              "pgyerWebUrl": "https://www.pgyer.com/billiozhediejizhang",
+              "backupUrl": "https://wwbqm.lanzouv.com/b019whc70f",
+              "backupCode": "9cf3"
+            }
+        """.trimIndent())
+        val direct = parsePublicGatewayCheck(checkJson, 119, "https://billio-updates.pages.dev/public-claim")!!
+        assertEquals(UpdateChannel.PUBLIC_GATEWAY, direct.channel)
+        assertEquals(UpdateDeliveryMode.IN_APP_DIRECT, direct.deliveryMode)
+        assertNull(direct.mirrorUrl())
+        assertEquals("https://billio-updates.pages.dev/public-claim", direct.claimUrl)
+        assertEquals("https://www.pgyer.com/billiozhediejizhang", direct.webDownloadUrl)
+        assertEquals("https://wwbqm.lanzouv.com/b019whc70f", direct.backupUrl)
+        assertEquals("9cf3", direct.backupCode)
+
+        val webMode = parsePublicGatewayCheck(
+            JSONObject(checkJson.toString()).put("deliveryMode", "pgyer_web"),
+            119,
+            "https://billio-updates.pages.dev/public-claim"
+        )!!
+        assertEquals(UpdateDeliveryMode.PGYER_WEB, webMode.deliveryMode)
+
+        val backupMode = parsePublicGatewayCheck(
+            JSONObject(checkJson.toString()).put("deliveryMode", "lanzou_backup"),
+            119,
+            "https://billio-updates.pages.dev/public-claim"
+        )!!
+        assertEquals(UpdateDeliveryMode.LANZOU_BACKUP, backupMode.deliveryMode)
+
+        // Claim tier 1 -> InAppDirect
+        val claimDirect = parsePublicClaim(
+            JSONObject("""{"ok":true,"hasUpdate":true,"mode":"api_direct","versionCode":120,"versionName":"0.1.103","downloadUrl":"https://www.pgyer.com/app/installUpdate/11111111111111111111111111111111?sig=abc","fileSizeBytes":57062543}"""),
+            direct,
+            119
+        ) as PublicClaimResult.InAppDirect
+        assertEquals("https://www.pgyer.com/app/installUpdate/11111111111111111111111111111111?sig=abc", claimDirect.release.downloadUrl.toExternalForm())
+
+        // Claim tier 2 -> pgyer_web
+        val claimWeb = parsePublicClaim(
+            JSONObject("""{"ok":true,"hasUpdate":true,"mode":"pgyer_web","webUrl":"https://www.pgyer.com/billiozhediejizhang"}"""),
+            direct,
+            119
+        ) as PublicClaimResult.ExternalWeb
+        assertFalse(claimWeb.isBackup)
+        assertEquals("https://www.pgyer.com/billiozhediejizhang", claimWeb.url)
+
+        // Claim tier 3 -> lanzou_backup
+        val claimBackup = parsePublicClaim(
+            JSONObject("""{"ok":true,"hasUpdate":true,"mode":"lanzou_backup","backupUrl":"https://wwbqm.lanzouv.com/b019whc70f","backupCode":"9cf3"}"""),
+            direct,
+            119
+        ) as PublicClaimResult.ExternalWeb
+        assertTrue(claimBackup.isBackup)
+        assertEquals("9cf3", claimBackup.clipboardCode)
+
+        // Empty gateway base URL falls back immediately to GitHub source
+        var fallbackCalls = 0
+        val fallbackOnly = PublicGatewayUpdateSource("", UpdateSource { fallbackCalls++; publicApk() })
+        assertEquals(106L, fallbackOnly.check(105)!!.versionCode)
+        assertEquals(1, fallbackCalls)
+    }
 }

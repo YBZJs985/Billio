@@ -58,7 +58,8 @@ internal object BankNoticeParser {
         "cn.com.cmbc.newmbank" to "民生银行",
         "com.cgbchina.xpt" to "广发银行",
         "com.hxb.mobilebank" to "华夏银行",
-        "com.bankofbeijing.mobilebanking" to "北京银行"
+        "com.bankofbeijing.mobilebanking" to "北京银行",
+        "com.hzbank.hzbank.per" to "杭州银行"
     )
 
     private val smsPackages: Set<String> = setOf(
@@ -87,6 +88,7 @@ internal object BankNoticeParser {
         "95508" to "广发银行",
         "95577" to "华夏银行",
         "95526" to "北京银行",
+        "95398" to "杭州银行",
         "95516" to "云闪付"
     )
 
@@ -94,7 +96,7 @@ internal object BankNoticeParser {
         "工商银行", "工行", "建设银行", "建行", "农业银行", "农行", "中国银行", "中行",
         "招商银行", "招行", "交通银行", "交行", "邮储银行", "邮政储蓄", "平安银行",
         "浦发银行", "中信银行", "兴业银行", "光大银行", "民生银行", "广发银行",
-        "华夏银行", "北京银行", "上海银行", "宁波银行", "南京银行", "云闪付", "银联"
+        "华夏银行", "北京银行", "杭州银行", "上海银行", "宁波银行", "南京银行", "云闪付", "银联"
     )
 
     private val excludeKeywords = listOf(
@@ -108,7 +110,7 @@ internal object BankNoticeParser {
 
     private val expenseKeywords = listOf(
         "消费", "支出", "扣款", "付款", "快捷支付", "网上支付", "网上消费", "网银支付",
-        "刷卡", "POS", "银联支付", "缴费", "转出", "扣划", "代扣"
+        "刷卡", "POS", "银联支付", "缴费", "转出", "扣划", "代扣", "乘车扣款", "过闸", "刷码"
     )
 
     private val thirdPartyKeywords = listOf(
@@ -261,9 +263,9 @@ internal object BankNoticeParser {
             if (dateLikeInBank.containsMatchIn(candidate)) continue
             if (Regex("""\d{6,}|尾号|余额|额度|人民币|RMB|CNY|[¥￥]|\d+\.\d{2}""").containsMatchIn(candidate)) continue
             if (!candidate.any(Char::isLetter)) continue
-            return candidate
+            return TransitAutoDebit.normalizeHangzhouTransitMerchant(candidate)
         }
-        return null
+        return TransitAutoDebit.extractHangzhouTransitMerchant(text)
     }
 
     fun incomeChannel(pkg: String, title: String, body: String): String? {

@@ -7,7 +7,15 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URL
 
-internal enum class UpdateChannel { PUBLIC_GITHUB, BETA_PGYER }
+internal enum class UpdateChannel { PUBLIC_GITHUB, PUBLIC_GATEWAY, BETA_PGYER }
+
+internal enum class UpdateDeliveryMode { IN_APP_DIRECT, PGYER_WEB, LANZOU_BACKUP }
+
+internal sealed interface PublicClaimResult {
+    data object NoUpdate : PublicClaimResult
+    data class InAppDirect(val release: UpdateRelease) : PublicClaimResult
+    data class ExternalWeb(val url: String, val clipboardCode: String? = null, val isBackup: Boolean = false) : PublicClaimResult
+}
 
 internal data class UpdateReleaseInfo(
     val versionCode: Long,
@@ -21,7 +29,10 @@ internal data class UpdateReleaseInfo(
     val sha256: String? = null,
     val r2Url: URL? = null,
     val backupUrl: String? = null,
-    val backupCode: String? = null
+    val backupCode: String? = null,
+    val deliveryMode: UpdateDeliveryMode = UpdateDeliveryMode.IN_APP_DIRECT,
+    val claimUrl: String? = null,
+    val webDownloadUrl: String? = null
 )
 
 internal typealias UpdateRelease = UpdateReleaseInfo
@@ -192,4 +203,138 @@ internal fun parseProxy(json: JSONObject, current: Long): UpdateRelease? {
     return UpdateRelease(code, json.getString("versionName").take(80), json.optString("updateLog").take(6000),
         URL(json.getString("downloadUrl")).also(::requireUpdateHttps),
         json.optLong("fileSizeBytes").takeIf { it > 0 }, json.optBoolean("forceUpdate"), UpdateChannel.BETA_PGYER)
+}
+
+internal class PublicGatewayUpdateSource(
+    private val gatewayBaseUrl: String,
+    private val fallback: UpdateSource
+) : UpdateSource {
+    override suspend fun check(currentVersionCode: Long): UpdateRelease? {
+        val base = gatewayBaseUrl.trim().trimEnd('/')
+        if (base.isEmpty()) return fallback.check(currentVersionCode)
+        return try {
+            val json = request(
+                "$base/public-check",
+                JSONObject()
+                    .put("currentVersionName", BuildConfig.VERSION_NAME)
+                    .put("currentVersionCode", currentVersionCode)
+            )
+            parsePublicGatewayCheck(json, currentVersionCode, "$base/public-claim")
+                ?.withHistory(BuildConfig.VERSION_NAME.substringBefore("-")) {
+                    json.optJSONArray("history") ?: org.json.JSONArray()
+                }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            fallback.check(currentVersionCode)
+        }
+    }
+}
+
+private fun parseSafeHttpsUrl(raw: String?): String? {
+    val value = raw?.trim().orEmpty()
+    if (value.isEmpty()) return null
+    return runCatching { URL(value).also(::requireUpdateHttps).toExternalForm() }.getOrNull()
+}
+
+private fun parseSafeBackupCode(raw: String?): String? =
+    raw?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9]{4,8}")) }
+
+internal fun parsePublicGatewayCheck(
+    json: JSONObject,
+    current: Long,
+    claimUrl: String,
+    backupDefault: String = BuildConfig.BACKUP_DOWNLOAD_URL
+): UpdateRelease? {
+    if (!json.optBoolean("ok")) throw IOException()
+    if (!json.getBoolean("hasUpdate")) return null
+    val code = json.getLong("versionCode")
+    if (code <= 0) throw IOException()
+    if (code <= current) return null
+    val webUrl = parseSafeHttpsUrl(json.optString("pgyerWebUrl")) ?: throw IOException()
+    val claim = parseSafeHttpsUrl(claimUrl) ?: throw IOException()
+    val fallbackBackup = parseBackupDownload("", backupDefault)
+    val backupUrl = parseSafeHttpsUrl(json.optString("backupUrl")) ?: fallbackBackup?.first
+    val backupCode = parseSafeBackupCode(json.optString("backupCode"))
+        ?: if (backupUrl == fallbackBackup?.first) fallbackBackup?.second else null
+    val mode = when (json.optString("deliveryMode")) {
+        "api_direct" -> UpdateDeliveryMode.IN_APP_DIRECT
+        "lanzou_backup" -> if (backupUrl != null) UpdateDeliveryMode.LANZOU_BACKUP else UpdateDeliveryMode.PGYER_WEB
+        else -> UpdateDeliveryMode.PGYER_WEB
+    }
+    return UpdateRelease(
+        versionCode = code,
+        versionName = json.getString("versionName").take(80),
+        notes = json.optString("updateLog").take(6000),
+        downloadUrl = URL(webUrl),
+        sizeBytes = json.optLong("fileSizeBytes").takeIf { it > 0 },
+        required = json.optBoolean("forceUpdate"),
+        channel = UpdateChannel.PUBLIC_GATEWAY,
+        releasePage = webUrl,
+        backupUrl = backupUrl,
+        backupCode = backupCode,
+        deliveryMode = mode,
+        claimUrl = claim,
+        webDownloadUrl = webUrl
+    )
+}
+
+internal fun parsePublicClaim(json: JSONObject, base: UpdateRelease, current: Long): PublicClaimResult {
+    if (!json.optBoolean("ok")) throw IOException()
+    if (!json.optBoolean("hasUpdate", true)) return PublicClaimResult.NoUpdate
+    val webUrl = parseSafeHttpsUrl(json.optString("webUrl"))
+        ?: parseSafeHttpsUrl(json.optString("pgyerWebUrl"))
+        ?: base.webDownloadUrl
+    val backupUrl = parseSafeHttpsUrl(json.optString("backupUrl")) ?: base.backupUrl
+    val backupCode = parseSafeBackupCode(json.optString("backupCode"))
+        ?: if (backupUrl == base.backupUrl) base.backupCode else null
+    return when (json.optString("mode")) {
+        "api_direct" -> {
+            val code = json.optLong("versionCode", base.versionCode)
+            if (code <= current) return PublicClaimResult.NoUpdate
+            val direct = URL(json.getString("downloadUrl")).also(::requireUpdateHttps)
+            val versionName = json.optString("versionName").takeIf { it.isNotBlank() }?.take(80) ?: base.versionName
+            val sizeBytes = json.optLong("fileSizeBytes").takeIf { it > 0 } ?: base.sizeBytes
+            PublicClaimResult.InAppDirect(
+                base.copy(
+                    versionCode = code,
+                    versionName = versionName,
+                    downloadUrl = direct,
+                    sizeBytes = sizeBytes,
+                    required = json.optBoolean("forceUpdate", base.required),
+                    releasePage = webUrl ?: base.releasePage,
+                    backupUrl = backupUrl,
+                    backupCode = backupCode,
+                    deliveryMode = UpdateDeliveryMode.IN_APP_DIRECT,
+                    webDownloadUrl = webUrl
+                )
+            )
+        }
+        "pgyer_web" -> {
+            val target = webUrl ?: throw IOException()
+            PublicClaimResult.ExternalWeb(target, clipboardCode = null, isBackup = false)
+        }
+        "lanzou_backup" -> {
+            val target = backupUrl ?: webUrl ?: throw IOException()
+            val isBackup = target == backupUrl
+            PublicClaimResult.ExternalWeb(target, clipboardCode = if (isBackup) backupCode else null, isBackup = isBackup)
+        }
+        else -> throw IOException()
+    }
+}
+
+internal suspend fun claimPublicDownload(
+    release: UpdateRelease,
+    currentVersionCode: Long,
+    currentVersionName: String = BuildConfig.VERSION_NAME
+): PublicClaimResult {
+    val endpoint = release.claimUrl ?: throw IOException("Missing claim endpoint")
+    val json = request(
+        endpoint,
+        JSONObject()
+            .put("currentVersionCode", currentVersionCode)
+            .put("currentVersionName", currentVersionName)
+            .put("targetVersionCode", release.versionCode)
+    )
+    return parsePublicClaim(json, release, currentVersionCode)
 }

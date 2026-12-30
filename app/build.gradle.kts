@@ -31,7 +31,7 @@ val billioSigningAlias = signingProperties.getProperty("keyAlias")
 val billioStorePassword = signingProperties.getProperty("storePassword")
 val billioKeyPassword = signingProperties.getProperty("keyPassword")
 val billioCertificateSha256 = "E31F1C79B6F62FA5063F76C9ADF9552415E9EB8ABA6C72EE53CA024D8C22FA4E"
-val officialVersion = 119
+val officialVersion = 120
 // Builds 95 and 96 are maintenance updates to 0.1.94; build 97 introduces 0.1.95. Update checks use the monotonic versionCode.
 val buildVersion = providers.gradleProperty("billioReleaseTestVersionCode").orNull?.let {
     require(it == (officialVersion - 1).toString()) { "测试发行版本仅允许比正式版本低一级。" }
@@ -43,6 +43,7 @@ val localUpdates = Properties().apply {
 }
 fun updateSetting(key: String) = (providers.gradleProperty(key).orNull ?: localUpdates.getProperty(key, "")).trim()
 val githubRepo = updateSetting("GITHUB_UPDATE_REPO")
+val publicGateway = updateSetting("PUBLIC_UPDATE_GATEWAY_URL")
 val betaProxy = updateSetting("BETA_UPDATE_PROXY_URL")
 val r2DownloadBase = updateSetting("R2_DOWNLOAD_BASE_URL")
 val backupDownloadUrl = updateSetting("BACKUP_DOWNLOAD_URL")
@@ -105,10 +106,12 @@ android {
             113, 114 -> "0.1.100"
             115, 116, 117, 118 -> "0.1.101"
             119 -> "0.1.102"
+            120 -> "0.1.103"
             else -> "0.1.$buildVersion"
         }
         buildConfigField("String", "GIT_COMMIT", "\"${buildCommit.get()}\"")
         buildConfigField("String", "GITHUB_UPDATE_REPO", quoted(githubRepo))
+        buildConfigField("String", "PUBLIC_UPDATE_GATEWAY_URL", quoted(publicGateway))
         buildConfigField("String", "BETA_UPDATE_PROXY_URL", quoted(betaProxy))
         buildConfigField("String", "R2_DOWNLOAD_BASE_URL", quoted(r2DownloadBase))
         buildConfigField("String", "BACKUP_DOWNLOAD_URL", quoted(backupDownloadUrl))

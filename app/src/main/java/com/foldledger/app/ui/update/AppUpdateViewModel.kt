@@ -46,8 +46,17 @@ internal class ForegroundGate {
     }
 }
 
-internal class AppUpdateViewModel @JvmOverloads constructor(private val app: Application,
-    injected:UpdateSource?=null) : AndroidViewModel(app), DefaultLifecycleObserver {
+internal data class ExternalDownloadRequest(
+    val url: String,
+    val clipboardCode: String? = null,
+    val isBackup: Boolean = false
+)
+
+internal class AppUpdateViewModel @JvmOverloads constructor(
+    private val app: Application,
+    injected: UpdateSource? = null,
+    private val publicClaimer: suspend (UpdateRelease, Long) -> PublicClaimResult = ::claimPublicDownload
+) : AndroidViewModel(app), DefaultLifecycleObserver {
     private val gate=ForegroundGate()
     private val lifecycle get()=ProcessLifecycleOwner.get().lifecycle
     private var automaticJob: Job?=null
@@ -117,10 +126,16 @@ internal class AppUpdateViewModel @JvmOverloads constructor(private val app: App
     private val pending = app.getSharedPreferences("billio_pending_update", Context.MODE_PRIVATE)
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state = mutableState.asStateFlow()
+    private val pendingExternal = MutableStateFlow<ExternalDownloadRequest?>(null)
+    val externalDownload = pendingExternal.asStateFlow()
+    fun consumeExternalDownload() { pendingExternal.value = null }
     var resumeInstall=false
         private set
     private var started = false
     private var downloadJob: Job? = null
+    private var claimingGateway = false
+    private var cachedDirectClaim: Pair<Long, UpdateRelease>? = null
+    private var cachedDirectAtMs = 0L
 
     fun start() {
         if (started) return
@@ -171,6 +186,10 @@ internal class AppUpdateViewModel @JvmOverloads constructor(private val app: App
     fun download(release: UpdateRelease, route: DownloadRoute = DownloadRoute.AUTO) {
         val offer = mutableState.value as? UpdateState.Offer ?: return
         if (offer.release != release) return
+        if (release.claimUrl != null) {
+            downloadFromGateway(release)
+            return
+        }
         mutableState.value = UpdateState.Downloading(release, route = route)
         downloadJob = viewModelScope.launch {
             try {
@@ -205,6 +224,102 @@ internal class AppUpdateViewModel @JvmOverloads constructor(private val app: App
             } catch (_: Exception) {
                 if(isActive) mutableState.value = UpdateState.Offer(release, failed = true)
             }
+        }
+    }
+
+    private fun downloadFromGateway(release: UpdateRelease) {
+        if (claimingGateway) return
+        val externalOnly = release.deliveryMode != UpdateDeliveryMode.IN_APP_DIRECT
+        claimingGateway = true
+        if (!externalOnly) {
+            mutableState.value = UpdateState.Downloading(release, route = DownloadRoute.AUTO)
+        }
+        downloadJob = viewModelScope.launch {
+            try {
+                // Retry within 2 minutes reuses the already-claimed signed URL once without consuming another API quota slot.
+                val now = android.os.SystemClock.elapsedRealtime()
+                val reused = cachedDirectClaim?.takeIf { (ver, _) ->
+                    ver == release.versionCode && now - cachedDirectAtMs in 0L..120_000L
+                }?.second
+                if (reused != null && !externalOnly) {
+                    cachedDirectClaim = null
+                    runGatewayDirectDownload(release, reused)
+                    return@launch
+                }
+
+                val claimed = try {
+                    publicClaimer(release, currentVersion)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }
+                if (!isActive) return@launch
+                if (claimed == null) {
+                    val fallbackExternal = when (release.deliveryMode) {
+                        UpdateDeliveryMode.PGYER_WEB -> release.webDownloadUrl?.let { ExternalDownloadRequest(it) }
+                        UpdateDeliveryMode.LANZOU_BACKUP -> release.backupUrl?.let {
+                            ExternalDownloadRequest(it, release.backupCode, isBackup = true)
+                        }
+                        UpdateDeliveryMode.IN_APP_DIRECT -> null
+                    }
+                    if (fallbackExternal != null) {
+                        mutableState.value = UpdateState.Offer(release)
+                        pendingExternal.value = fallbackExternal
+                    } else {
+                        mutableState.value = UpdateState.Offer(release, failed = true)
+                    }
+                    return@launch
+                }
+                when (claimed) {
+                    PublicClaimResult.NoUpdate -> {
+                        mutableState.value = UpdateState.Status("当前已是最新版本 v${BuildConfig.VERSION_NAME}")
+                    }
+                    is PublicClaimResult.ExternalWeb -> {
+                        val updatedMode = if (claimed.isBackup) UpdateDeliveryMode.LANZOU_BACKUP else UpdateDeliveryMode.PGYER_WEB
+                        mutableState.value = UpdateState.Offer(release.copy(deliveryMode = updatedMode))
+                        pendingExternal.value = ExternalDownloadRequest(claimed.url, claimed.clipboardCode, claimed.isBackup)
+                    }
+                    is PublicClaimResult.InAppDirect -> {
+                        val target = claimed.release
+                        if (skipKey(target) != skipKey(release)) {
+                            mutableState.value = UpdateState.Offer(target)
+                            return@launch
+                        }
+                        if (externalOnly) {
+                            mutableState.value = UpdateState.Downloading(release, route = DownloadRoute.DIRECT)
+                        }
+                        cachedDirectClaim = release.versionCode to target
+                        cachedDirectAtMs = android.os.SystemClock.elapsedRealtime()
+                        runGatewayDirectDownload(release, target)
+                    }
+                }
+            } finally {
+                claimingGateway = false
+            }
+        }
+    }
+
+    private suspend fun runGatewayDirectDownload(release: UpdateRelease, target: UpdateRelease) {
+        try {
+            val apk = files.download(target, DownloadRoute.DIRECT, { active ->
+                mutableState.update { previous ->
+                    if (previous is UpdateState.Downloading && previous.release == release)
+                        UpdateState.Downloading(release, route = active) else previous
+                }
+            }) { percent, bytes, total, speed ->
+                mutableState.update { previous ->
+                    if (previous is UpdateState.Downloading && previous.release == release) {
+                        previous.copy(progress = percent, bytes = bytes, total = total, speed = speed)
+                    } else previous
+                }
+            }
+            cachedDirectClaim = null
+            mutableState.value = if (app.packageManager.canRequestPackageInstalls()) UpdateState.Ready(apk) else UpdateState.Permission(apk)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            mutableState.value = UpdateState.Offer(release, failed = true)
         }
     }
 

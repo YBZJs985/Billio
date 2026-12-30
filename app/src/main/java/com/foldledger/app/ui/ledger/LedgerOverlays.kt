@@ -142,7 +142,8 @@ internal fun LedgerTransactionActionDialog(
     onCreateScheduled: (() -> Unit)? = null,
     open: Boolean = true
 ) {
-    val protected = transaction.type == TransactionType.INCOME && !transaction.isRefundCredit
+    val globalIncomeVisible = com.foldledger.app.ui.designpreview.redesign.LocalGlobalIncomeVisible.current
+    val protected = transaction.type == TransactionType.INCOME && !transaction.isRefundCredit && !globalIncomeVisible
     val disclosed = remember(transaction.id) { mutableStateOf(false) }
     val reduceMotion = LocalReduceMotion.current
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { disclosed.value = false }

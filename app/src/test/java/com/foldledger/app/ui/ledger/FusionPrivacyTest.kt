@@ -54,4 +54,38 @@ class FusionPrivacyTest {
         val rehiddenHeroHeight = compose.onNodeWithTag("redesign_monthly_hero").getUnclippedBoundsInRoot().height
         assertEquals(hiddenHeroHeight, rehiddenHeroHeight)
     }
+
+    @Test fun billDetailSkipsPrivacyGateWhenGlobalEyeIsOpen() {
+        val income = PreviewSampleData.dayGroups.first().items.first().copy(
+            id = 77L,
+            type = TransactionType.INCOME,
+            amountMinor = 88800L,
+            note = "月度薪资",
+            isRefundCredit = false
+        )
+        val globalVisible = mutableStateOf(true)
+        compose.setContent {
+            CompositionLocalProvider(LocalGlobalIncomeVisible provides globalVisible.value) {
+                LedgerTransactionActionDialog(
+                    transaction = income,
+                    onIconChanged = {},
+                    embedded = true,
+                    onEdit = {},
+                    onDelete = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        compose.onNodeWithText("账单详情").assertIsDisplayed()
+        compose.onNodeWithText("收入已隐藏").assertDoesNotExist()
+        compose.onNodeWithText("查看此笔收入").assertDoesNotExist()
+
+        globalVisible.value = false
+        compose.waitForIdle()
+        compose.onNodeWithText("收入已隐藏").assertIsDisplayed()
+        compose.onNodeWithText("查看此笔收入").assertIsDisplayed()
+        compose.onNodeWithText("查看此笔收入").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("账单详情").assertIsDisplayed()
+    }
 }

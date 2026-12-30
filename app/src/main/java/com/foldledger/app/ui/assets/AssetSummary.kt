@@ -53,10 +53,14 @@ internal fun Privacy(data: AssetPortfolioSnapshot, repo: AssetAccountRepository,
         Text("净资产", fontSize=if (compact) 12.sp else 16.sp, lineHeight=if (compact) 15.sp else 22.sp,
             fontWeight=FontWeight.SemiBold, color=Colors.WarmInk)
         Spacer(Modifier.width(6.dp))
+        val globalReveal = com.foldledger.app.ui.designpreview.redesign.LocalGlobalIncomeReveal.current
+        val eyeShown = globalReveal?.value ?: !data.prefs.hidden
         com.foldledger.app.ui.designpreview.redesign.PrivacyEye(
-            !data.prefs.hidden, Colors.WarmSecondaryInk, "资产", "asset_privacy", compact
+            eyeShown, Colors.WarmSecondaryInk, "资产", "asset_privacy", compact
         ) {
-            scope.launch { repo.preferences { it.copy(hidden = !it.hidden) } }
+            val nextVisible = !eyeShown
+            globalReveal?.value = nextVisible
+            scope.launch { repo.preferences { it.copy(hidden = !nextVisible) } }
         }
     }
 }

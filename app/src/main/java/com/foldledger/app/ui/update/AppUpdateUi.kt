@@ -53,6 +53,9 @@ internal val LocalAppUpdate = staticCompositionLocalOf<AppUpdateViewModel?> { nu
 @Composable
 internal fun AppUpdateHost(model: AppUpdateViewModel, content: @Composable () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
+    val externalRequest by model.externalDownload.collectAsStateWithLifecycle()
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    val hostContext = androidx.compose.ui.platform.LocalContext.current
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         model.permissionReturned()
     }
@@ -61,6 +64,32 @@ internal fun AppUpdateHost(model: AppUpdateViewModel, content: @Composable () ->
     }
     LaunchedEffect(state) {
         if(model.resumeInstall) (state as? UpdateState.Ready)?.let { model.prepareInstaller(it.apk,installer::launch) }
+    }
+    LaunchedEffect(externalRequest) {
+        val req = externalRequest ?: return@LaunchedEffect
+        // Consume immediately before leaving Activity so configuration/fold transitions cannot trigger a second browser launch.
+        model.consumeExternalDownload()
+        if (!req.clipboardCode.isNullOrBlank()) {
+            runCatching {
+                hostContext.getSystemService(android.content.ClipboardManager::class.java)
+                    ?.setPrimaryClip(android.content.ClipData.newPlainText("billio-backup-code", req.clipboardCode))
+                android.widget.Toast.makeText(
+                    hostContext,
+                    "已复制蓝奏云密码 ${req.clipboardCode}",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        model.leftForExternal()
+        if (runCatching { uriHandler.openUri(req.url) }.isFailure) {
+            runCatching {
+                android.widget.Toast.makeText(
+                    hostContext,
+                    "无法打开浏览器，请检查系统浏览器设置",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
     }
     CompositionLocalProvider(LocalAppUpdate provides model, content = content)
     val page=state
@@ -88,6 +117,7 @@ internal fun AppUpdateHost(model: AppUpdateViewModel, content: @Composable () ->
             onSkip=model::skip, pageUrl=release?.releasePage,
             backupUrl=release?.backupUrl, backupCode=release?.backupCode,
             mirrorLabel=release?.mirrorSourceLabel() ?: "GH-Proxy",
+            deliveryMode=release?.deliveryMode ?: UpdateDeliveryMode.IN_APP_DIRECT,
             onExternalLink=model::leftForExternal,
             beta=release?.channel == UpdateChannel.BETA_PGYER,
             route=route.takeIf { release?.mirrorUrl()!=null }, onRoute={ route=it }) {
@@ -137,6 +167,7 @@ internal fun UpgradeCard(version:String,size:Long?,notes:String,loading:UpdateSt
     onClose:()->Unit,onSkip:()->Unit,pageUrl:String?=null,beta:Boolean=false,
     route:DownloadRoute?=null,onRoute:(DownloadRoute)->Unit={},
     backupUrl:String?=null,backupCode:String?=null,mirrorLabel:String="GH-Proxy",
+    deliveryMode:UpdateDeliveryMode=UpdateDeliveryMode.IN_APP_DIRECT,
     onExternalLink:()->Unit={},onPrimary:()->Unit) {
     Dialog(onDismissRequest=onClose,properties=DialogProperties(!required,!required,usePlatformDefaultWidth=false)) {
         val view=LocalView.current
@@ -241,10 +272,18 @@ internal fun UpgradeCard(version:String,size:Long?,notes:String,loading:UpdateSt
                         compositingStrategy=CompositingStrategy.ModulateAlpha
                     })
                 } else Box(Modifier.fillMaxWidth().height(48.dp).clip(U.button).background(U.yellow).clickable(onClick=onPrimary),contentAlignment=Alignment.Center) {
-                    Text(when { failed -> "重试下载"; permission -> "去开启并安装"; installed -> "立即安装"; else -> "立即更新" },
-                        color=U.ink,fontWeight=FontWeight.Bold,fontSize=16.sp)
+                    val primaryLabel = when {
+                        failed -> "重试下载"
+                        permission -> "去开启并安装"
+                        installed -> "立即安装"
+                        deliveryMode == UpdateDeliveryMode.PGYER_WEB -> "前往高速下载页"
+                        deliveryMode == UpdateDeliveryMode.LANZOU_BACKUP ->
+                            if (backupCode.isNullOrBlank()) "蓝奏云高速下载" else "蓝奏云高速下载（密码 $backupCode）"
+                        else -> "立即更新"
+                    }
+                    Text(primaryLabel, color=U.ink,fontWeight=FontWeight.Bold,fontSize=16.sp)
                 }
-                if (backupUrl != null && !installed && loading == null) {
+                if (backupUrl != null && !installed && loading == null && !(deliveryMode == UpdateDeliveryMode.LANZOU_BACKUP && !failed)) {
                     val handler = androidx.compose.ui.platform.LocalUriHandler.current
                     val context = androidx.compose.ui.platform.LocalContext.current
                     Spacer(Modifier.height(8.dp))
@@ -284,7 +323,8 @@ internal fun UpgradeCard(version:String,size:Long?,notes:String,loading:UpdateSt
                 if (failed && pageUrl != null) {
                     val handler = androidx.compose.ui.platform.LocalUriHandler.current
                     val context = androidx.compose.ui.platform.LocalContext.current
-                    Text("浏览器打开 Release", Modifier.clickable {
+                    val pageLabel = if (pageUrl.contains("pgyer.com", ignoreCase = true)) "前往蒲公英网页下载" else "浏览器打开 Release"
+                    Text(pageLabel, Modifier.clickable {
                         onExternalLink()
                         if (runCatching { handler.openUri(pageUrl) }.isFailure) {
                             runCatching {

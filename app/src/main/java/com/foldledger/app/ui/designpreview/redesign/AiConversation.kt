@@ -92,9 +92,10 @@ internal fun SetupPage(f: Flight, split: Boolean) {
 internal fun BillSheet(tx: PreviewTransaction, modifier: Modifier, close: () -> Unit) {
     val activeFlight = LocalFlight.current
     val date = tx.occurredAtEpochMs?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate().toString() }.orEmpty()
+    val globalIncomeVisible = LocalGlobalIncomeVisible.current
     var revealed by remember(tx.id) { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { revealed = false }
-    val locked = tx.type == TransactionType.INCOME && !tx.isRefundCredit && !revealed
+    val locked = tx.type == TransactionType.INCOME && !tx.isRefundCredit && !globalIncomeVisible && !revealed
     val fraction = remember { Animatable(0f) }
     var leaving by remember { mutableStateOf(false) }
     val reduced = LocalReduceMotion.current

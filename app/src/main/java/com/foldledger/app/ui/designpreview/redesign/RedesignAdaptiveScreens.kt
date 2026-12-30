@@ -219,10 +219,11 @@ fun RedesignAdaptiveLedgerScreen(
         if (ai == null) select() else ai.then(select)
     }
 
-    // Readable only for the current foreground ledger. Never serialize a reveal.
+    // Persist eye visibility globally across tab switches and app pauses when backed by preferences.
     val homeScroll = rememberLazyListState()
-    val incomeReveal = remember(activeTab) { mutableStateOf(false) }
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { incomeReveal.value = false }
+    val globalIncomeReveal = LocalGlobalIncomeReveal.current
+    val fallbackIncomeReveal = rememberSaveable { mutableStateOf(false) }
+    val incomeReveal = globalIncomeReveal ?: fallbackIncomeReveal
     val detailClosed = rememberSaveable { mutableStateOf(false) }
     // Save the next wide layout while still on the cover, before the first wide frame.
     if (spec.layoutMode == AppLayoutMode.COMPACT_PORTRAIT) {
@@ -436,8 +437,8 @@ fun RedesignAdaptiveLedgerScreen(
                                     if (windowOverlays && onTransactionClick != null) {
                                         onTransactionClick(tx)
                                     } else if (tx.type == com.foldledger.app.core.model.TransactionType.INCOME &&
-                                        !tx.isRefundCredit && !incomeReveal.value && onTransactionClick != null) {
-                                        onTransactionClick(tx)
+                                        !tx.isRefundCredit && !incomeReveal.value) {
+                                        onTransactionClick?.invoke(tx)
                                     } else selectedTxId = tx.id
                                 },
                                 onMonthClick = onMonthClick,
