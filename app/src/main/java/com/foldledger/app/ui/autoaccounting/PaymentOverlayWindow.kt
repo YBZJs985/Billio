@@ -115,6 +115,7 @@ internal class PaymentOverlayWindow(
     private var current: Window? = null
     private var currentSummary: SummaryWindow? = null
     val showing: Boolean get() = current != null
+    val currentRecordId: Long? get() = current?.recordId
 
     suspend fun awaitRemoval() { current?.removed?.await() }
 
@@ -301,6 +302,7 @@ internal class PaymentOverlayWindow(
         val forceAmountInput: Boolean,
         val onAborted: () -> Unit
     ) : SavedStateRegistryOwner, LifecycleOwner {
+        val recordId: Long = record.id
         private val hostLifecycle = LifecycleRegistry(this)
         override val lifecycle: Lifecycle get() = hostLifecycle
         private val saved = SavedStateRegistryController.create(this)

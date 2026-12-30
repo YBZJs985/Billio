@@ -29,8 +29,11 @@ internal data class PaymentDraft(
     val amountMinor: Long? = null
 ) {
     constructor(row: PendingAutoRecordEntity) : this(
-        if (row.sourcePackage == PaymentSource.BANK_CARD.packageName) row.suggestedNote
-        else row.suggestedNote.ifEmpty { row.displayName ?: row.merchant.orEmpty() },
+        if (row.sourcePackage == PaymentSource.BANK_CARD.packageName) {
+            row.suggestedNote.ifEmpty { row.displayName ?: row.merchant?.takeUnless(TransactionIconMatcher::isChannel).orEmpty() }
+        } else {
+            row.suggestedNote.ifEmpty { row.displayName ?: row.merchant.orEmpty() }
+        },
         row.suggestedPrimaryCategoryId, row.suggestedSubCategoryId,
         row.amountMinor.takeIf { it > 0 }
     )
@@ -172,7 +175,9 @@ internal class AutoAccountingRepository(
             ?: return@withTransaction null
         val child = validCategory(initial.childId, primary.id, record.detectedType)
         val note = initial.note.ifBlank {
-            if (record.sourcePackage == PaymentSource.BANK_CARD.packageName) "" else record.merchant ?: "自动记账"
+            if (record.sourcePackage == PaymentSource.BANK_CARD.packageName) {
+                record.merchant?.takeUnless(TransactionIconMatcher::isChannel).orEmpty()
+            } else record.merchant ?: "自动记账"
         }.take(80)
         val draft = initial.copy(note = note, primaryId = primary.id, childId = child?.id)
         val confirmed = confirmLocked(record, draft, clock()) ?: return@withTransaction null

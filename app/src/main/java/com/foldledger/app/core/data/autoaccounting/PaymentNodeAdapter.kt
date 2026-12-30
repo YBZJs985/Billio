@@ -26,7 +26,8 @@ internal object PaymentNodeAdapter {
 
     private val amountLabels = setOf("实付金额", "实付", "实际支付", "付款金额", "支付金额",
         "转账金额", "红包金额", "红包总额", "总金额")
-    private val merchantLabels = setOf("商户名称", "商户", "商家名称", "商家")
+    private val merchantLabels = setOf("商户名称", "商户全称", "商户", "商家名称", "商家",
+        "收款方", "收款人", "收款商户", "交易对方", "付款给")
     private val idLabels = setOf("支付单号", "支付订单号", "交易单号", "交易号")
     private val timeLabels = setOf("支付时间", "付款时间", "交易时间")
     private val excluded = mapOf(
@@ -41,8 +42,19 @@ internal object PaymentNodeAdapter {
     private val splitAmount = Regex("""[0-9]{1,10}[.][0-9]{2}""")
     private val currencyText = Regex("""[¥￥]\s*[0-9][0-9,.]*""")
     private val successLabels = PaymentSource.entries.flatMap { it.success }.toSet()
-    private val directSuccessLabels = successLabels + setOf("转账完成", "转账已成功", "转账成功", "已转账", "转账已发出", "已转出",
+    private val directSuccessLabels = successLabels + setOf("付款完成", "已付款", "转账完成", "转账已成功", "转账成功", "已转账", "转账已发出", "已转出",
         "已发起转账", "待对方确认收款") + sentPacketMarkers
+    private val labelledStateKeys = setOf("当前状态", "交易状态", "支付状态", "订单状态", "交易结果")
+    private val directOrReturnLabels = directSuccessLabels + setOf("返回商家")
+    private val checkoutMerchantPatterns = listOf(
+        Regex("""^向([^¥￥\r\n]{2,32}?)(?:付款|支付)$"""),
+        Regex("""^(?:付款给|收款方|收款人|商户名称|商户全称|商户|商家)[：:\s]*(.+)$""")
+    )
+    private val ignoredDescriptions = setOf(
+        "返回", "关闭", "更多", "分享", "收藏", "搜索", "头像", "图标", "图片", "按钮",
+        "清除", "删除", "确认", "取消", "下一步", "上一步", "刷新", "展开", "收起", "查看"
+    )
+    private val sensitiveDescription = Regex("""\d{7,}|密码|验证码|卡号|手机号|身份证|https?://""")
 
     private fun ownsRoute(source: PaymentSource, name: String): Boolean = when (source) {
             PaymentSource.WECHAT -> name.startsWith("com.tencent.mm.plugin.wallet") || name.startsWith("com.tencent.mm.plugin.wxpay")
@@ -141,42 +153,176 @@ internal object PaymentNodeAdapter {
     fun hasMerchantPaidAnchor(root: AccessibilityNodeInfo): Boolean =
         hasAnchor(root, MerchantReceipts.paidStates)
 
-    fun hasDiagnosticOutcome(root: AccessibilityNodeInfo, pkg: String): Boolean =
-        listOf("支付","退款","付款").any { term ->
-            val nodes = root.findAccessibilityNodeInfosByText(term)
-            try {
-                nodes.any { node -> node.packageName?.toString() == pkg && node.isVisibleToUser &&
-                    !node.isPassword && !node.isEditable && (Build.VERSION.SDK_INT < 34 || !node.isAccessibilityDataSensitive) &&
-                    listOf(node.text,node.contentDescription).any { text -> text != null && text.length <= 48 &&
-                        PaymentSnapshot.result.matches(text.toString().trim()) } }
-            } finally { nodes.forEach { it.releaseNode() } }
-        }
+    /** 合并购物/支付成功/已支付订单三组锚点，单次有界遍历替代数十次跨进程 IPC。 */
+    fun hasMerchantPageAnchor(root: AccessibilityNodeInfo, isShopping: Boolean, source: PaymentSource): Boolean {
+        val labels = if (isShopping) ShoppingReceipt.states + source.success + MerchantReceipts.paidStates
+        else source.success + MerchantReceipts.paidStates
+        return hasAnchor(root, labels, shopping = isShopping)
+    }
 
-    fun hasDirectSuccessAnchor(root: AccessibilityNodeInfo): Boolean = hasAnchor(root, directSuccessLabels)
+    fun hasDiagnosticOutcome(root: AccessibilityNodeInfo, pkg: String): Boolean {
+        var found = false
+        walkBounded(root, maxVisited = 140) { node ->
+            if (node.packageName?.toString() != pkg || !node.isVisibleToUser ||
+                node.isPassword || node.isEditable ||
+                (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
+            ) return@walkBounded false
+            val hit = listOf(node.text, node.contentDescription).any { text ->
+                text != null && text.length <= 48 && PaymentSnapshot.result.matches(text.toString().trim())
+            }
+            if (hit) found = true
+            hit
+        }
+        return found
+    }
+
+    fun hasDirectSuccessAnchor(root: AccessibilityNodeInfo): Boolean =
+        hasAnchor(root, directSuccessLabels, allowLabelledState = true)
 
     /** 微信小程序支付结果页可没有“支付成功”，但会有“返回商家”完成入口。 */
     fun hasReturnToMerchantAnchor(root: AccessibilityNodeInfo): Boolean = hasAnchor(root, setOf("返回商家"))
 
+    /** 单次有界遍历同时检查成功状态与“返回商家”，将 23 次跨进程 IPC 降为 1 次有界扫描。 */
+    fun hasDirectOrReturnAnchor(root: AccessibilityNodeInfo): Boolean =
+        hasAnchor(root, directOrReturnLabels, allowLabelledState = true)
+
     fun hasShoppingAnchor(root: AccessibilityNodeInfo): Boolean =
         hasAnchor(root, ShoppingReceipt.states + PaymentSource.MERCHANT_APP.success, shopping = true)
 
-    private fun hasAnchor(root: AccessibilityNodeInfo, labels: Set<String>, shopping: Boolean = false): Boolean =
-        labels.any { status ->
-            fun matchesLabel(value: CharSequence?): Boolean {
-                val line = value?.toString()?.trim() ?: return false
-                return line == status || (shopping && ShoppingReceipt.splitResult(line) != null)
+    /**
+     * 微信收银台轻量化商户名预提取（仅内存暂存给同一次支付结果页兜底，不落盘、不读密码/敏感节点）。
+     */
+    fun readCheckoutMerchant(root: AccessibilityNodeInfo, expectedPackage: String): String? {
+        val lines = mutableListOf<String>()
+        var aborted = false
+        walkBounded(root, maxVisited = 90) { node ->
+            if (node.packageName?.toString() != expectedPackage) return@walkBounded false
+            if (node.isPassword || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)) {
+                aborted = true
+                return@walkBounded true
             }
-            val matches = root.findAccessibilityNodeInfosByText(status)
-            try {
-                matches.any { node ->
-                    node.isVisibleToUser && !node.isPassword && !node.isEditable &&
-                        (Build.VERSION.SDK_INT < 34 || !node.isAccessibilityDataSensitive) &&
-                        (matchesLabel(node.text) || matchesLabel(node.contentDescription))
-                }
-            } finally {
-                matches.forEach { it.releaseNode() }
+            if (!node.isVisibleToUser || node.isEditable) return@walkBounded false
+            val primary = node.text?.takeIf { it.length in 1..48 }?.toString()?.trim()?.takeIf(String::isNotEmpty)
+            val desc = node.contentDescription?.takeIf { it.length in 1..48 }?.toString()?.trim()?.takeIf(String::isNotEmpty)
+            if (primary != null) lines += primary
+            else if (desc != null && desc !in ignoredDescriptions && !sensitiveDescription.containsMatchIn(desc)) lines += desc
+            false
+        }
+        if (aborted || lines.isEmpty()) return null
+        return extractCheckoutMerchantFromLines(lines)
+    }
+
+    internal fun extractCheckoutMerchantFromLines(lines: List<String>): String? {
+        val blocked = setOf(
+            "微信支付", "付款", "支付", "立即支付", "确认支付", "确认付款", "付款给", "收款方", "收款人",
+            "商户", "商户名称", "商户全称", "零钱", "零钱通", "微信零钱", "银行卡", "支付方式", "付款方式",
+            "更换", "添加备注", "备注", "请核实收款方信息", "请输入支付密码", "使用指纹", "刷脸支付", "取消", "完成"
+        )
+        fun clean(raw: String?): String? {
+            val v = raw?.trim()?.trimStart('：', ':')?.trim() ?: return null
+            if (v.length !in 2..36) return null
+            if (v in blocked || v in successLabels || v in excludedLabels) return null
+            if (!v.any(Char::isLetter)) return null
+            if (v.any { it in "¥￥" } || v.matches(Regex("""[0-9.,%-]+"""))) return null
+            if (sensitiveDescription.containsMatchIn(v)) return null
+            if (listOf("支付方式", "付款方式", "余额", "密码", "指纹", "确认支付", "立即支付", "零钱", "银行卡", "尾号", "备注").any { it in v }) return null
+            return v
+        }
+        for (i in lines.indices) {
+            val line = lines[i].trim()
+            if (line in setOf("付款给", "收款方", "收款人", "商户名称", "商户全称", "商户", "商家")) {
+                clean(lines.getOrNull(i + 1))?.let { return it }
+            }
+            for (pattern in checkoutMerchantPatterns) {
+                val matched = pattern.matchEntire(line)?.groupValues?.getOrNull(1)
+                clean(matched)?.let { return it }
             }
         }
+        // 微信扫码收银台常见布局：顶部直接展示商户名称，紧跟金额输入框或金额文本
+        for (i in lines.indices) {
+            val line = lines[i].trim()
+            if (line == "付款金额" || line == "金额" || currencyText.matches(line) || line == "¥" || line == "￥") {
+                for (back in 1..2) {
+                    clean(lines.getOrNull(i - back))?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun walkBounded(
+        root: AccessibilityNodeInfo,
+        maxVisited: Int,
+        onNode: (AccessibilityNodeInfo) -> Boolean
+    ) {
+        class Frame(val node: AccessibilityNodeInfo, var next: Int = 0, var count: Int = -1)
+        val stack = ArrayDeque<Frame>()
+        var visited = 0
+        try {
+            stack.addLast(Frame(root))
+            while (stack.isNotEmpty() && visited < maxVisited) {
+                val frame = stack.last()
+                if (frame.count < 0) {
+                    visited++
+                    val node = frame.node
+                    val shown = try { node.isVisibleToUser } catch (_: RuntimeException) { false }
+                    val childCount = try { node.childCount } catch (_: RuntimeException) { 0 }
+                    if (!shown && childCount == 0) {
+                        stack.removeLast()
+                        if (stack.isNotEmpty()) node.releaseNode()
+                        continue
+                    }
+                    if (onNode(node)) return
+                    frame.count = childCount
+                }
+                if (frame.next >= frame.count) {
+                    stack.removeLast()
+                    if (stack.isNotEmpty()) frame.node.releaseNode()
+                    continue
+                }
+                val child = try { frame.node.getChild(frame.next++) } catch (_: RuntimeException) { null }
+                if (child != null) stack.addLast(Frame(child))
+            }
+        } finally {
+            while (stack.size > 1) stack.removeLast().node.releaseNode()
+        }
+    }
+
+    private fun hasAnchor(
+        root: AccessibilityNodeInfo,
+        labels: Set<String>,
+        shopping: Boolean = false,
+        allowLabelledState: Boolean = false
+    ): Boolean {
+        fun matchesValue(value: CharSequence?): Boolean {
+            val raw = value?.toString()?.trim()?.takeIf { it.length in 1..64 } ?: return false
+            val normalized = raw.trimEnd('！', '!', '。', '.')
+            if (raw in labels || normalized in labels) return true
+            if (shopping && ShoppingReceipt.splitResult(raw) != null) return true
+            if (allowLabelledState) {
+                val colon = raw.indexOfAny(charArrayOf('：', ':'))
+                if (colon > 0) {
+                    val key = raw.substring(0, colon).trim()
+                    val tail = raw.substring(colon + 1).trim().trimEnd('！', '!', '。', '.')
+                    if (key in labelledStateKeys && tail in labels) return true
+                }
+            }
+            return false
+        }
+        var found = false
+        walkBounded(root, maxVisited = 140) { node ->
+            val ok = try {
+                node.isVisibleToUser && !node.isPassword && !node.isEditable &&
+                    (Build.VERSION.SDK_INT < 34 || !node.isAccessibilityDataSensitive) &&
+                    (matchesValue(node.text) || matchesValue(node.contentDescription))
+            } catch (_: RuntimeException) {
+                false
+            }
+            if (ok) found = true
+            ok
+        }
+        return found
+    }
 
     data class ReadResult(
         val fields: ReceiptFields?, val visited: Int, val reason: String,
@@ -225,9 +371,21 @@ internal object PaymentNodeAdapter {
                 blocked = "含网页或其他来源节点，停止读取"
                 return false
             }
-            if (node.isPassword || node.isEditable ||
+            if (node.isPassword ||
                 (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
             ) {
+                blocked = "发现密码、可编辑或系统标记敏感节点，停止读取"
+                return false
+            }
+            if (node.isEditable) {
+                // 电商/生活服务订单成功页顶部常带搜索框：跳过该输入框自身及子树，不整树作废；
+                // 支付平台页面及根节点可编辑仍严格停止读取，避免接触支付输入态。
+                if (source == PaymentSource.MERCHANT_APP && stack.size > 1) {
+                    frame.group = visited
+                    frame.clickable = false
+                    frame.count = 0
+                    return true
+                }
                 blocked = "发现密码、可编辑或系统标记敏感节点，停止读取"
                 return false
             }
@@ -261,6 +419,7 @@ internal object PaymentNodeAdapter {
             frame.count = node.childCount
             return true
         }
+        val maxNodes = if (outgoing != null) 160 else 240
         fun walk(): Boolean {
             stack.addLast(Frame(root, 0, false))
             if (!enter(stack.last())) return false
@@ -271,8 +430,8 @@ internal object PaymentNodeAdapter {
                     if (stack.isNotEmpty()) frame.node.releaseNode()
                     continue
                 }
-                if (visited >= 160) {
-                    blocked = "节点数达到 160，仍有未读子项"
+                if (visited >= maxNodes) {
+                    blocked = "节点数达到 $maxNodes，仍有未读子项"
                     return false
                 }
                 val child = frame.node.getChild(frame.next++)
@@ -338,9 +497,16 @@ internal object PaymentNodeAdapter {
                     (previous in setOf("¥", "￥") && splitAmount.matches(description)))) return lines + description
         }
         val key = description.substringBefore('：').substringBefore(':').trim()
-        if ((primary == null && (description in setOf("¥", "￥", "收款方", "收款人") ||
+        val merchantValue = primary == null && outgoing == null &&
+            description.length in 2..36 && description !in ignoredDescriptions &&
+            description !in successLabels && description !in excludedLabels &&
+            description.any(Char::isLetter) && !description.any(Char::isDigit) && !description.any(Char::isWhitespace) &&
+            !sensitiveDescription.containsMatchIn(description) &&
+            listOf("聊天", "金额", "余额", "消息", "通知", "点击", "按钮", "普通", "客服", "开票", "首页", "操作", "设置", "详情", "疑惑", "服务", "更多", "返回", "关闭").none { it in description }
+        if ((primary == null && (description in setOf("¥", "￥", "收款方", "收款人", "商户名称", "商户全称") ||
                 (previous in setOf("¥", "￥") && splitAmount.matches(description)) ||
-                (previous in setOf("收款方", "收款人") && description.length <= 40))) ||
+                (previous in merchantLabels && description.length <= 40) ||
+                merchantValue)) ||
             key in setOf("收款方", "收款人", "转账给") || description in directSuccessLabels ||
             (outgoing != null && WechatOutgoing.structured(key)) || description in successLabels || description == "完成" || currencyText.matches(description) ||
             key in excludedLabels || MerchantReceipts.product(listOf(description)) != null || (key != description && (key in amountLabels || key in merchantLabels || key in timeLabels || key in idLabels))

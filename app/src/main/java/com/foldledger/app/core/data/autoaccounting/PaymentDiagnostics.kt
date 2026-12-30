@@ -82,17 +82,38 @@ internal data class PaymentSystemStatus(
     val notifications: Boolean,
     val notificationChannelEnabled: Boolean?,
     val listenerAuthorized: Boolean,
-    val deviceLocked: Boolean
+    val deviceLocked: Boolean,
+    val settingEnabled: Boolean = authorized,
+    val serviceMalfunctioning: Boolean = false
 ) {
     companion object {
+        internal fun isComponentEnabledInSettings(rawServices: String?, enabledFlag: Int, component: ComponentName): Boolean {
+            if (enabledFlag != 1 || rawServices.isNullOrBlank()) return false
+            val full = component.flattenToString()
+            val short = component.flattenToShortString()
+            return rawServices.split(':').any { token ->
+                val trimmed = token.trim()
+                trimmed.equals(full, ignoreCase = true) || trimmed.equals(short, ignoreCase = true)
+            }
+        }
+
         fun read(context: Context): PaymentSystemStatus {
             val accessibility = context.getSystemService(AccessibilityManager::class.java)
             val component = ComponentName(context, com.google.android.accessibility.selecttospeak.SelectToSpeakService::class.java)
-            val authorized = accessibility.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-                .any {
-                    val service = it.resolveInfo.serviceInfo
-                    ComponentName(service.packageName, service.name) == component
-                }
+            val runningInManager = runCatching {
+                accessibility.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                    .any {
+                        val service = it.resolveInfo.serviceInfo
+                        ComponentName(service.packageName, service.name) == component
+                    }
+            }.getOrDefault(false)
+            val settingEnabled = runCatching {
+                val enabledFlag = Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+                val raw = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                isComponentEnabledInSettings(raw, enabledFlag, component)
+            }.getOrDefault(runningInManager)
+            val authorized = runningInManager || settingEnabled
+            val malfunctioning = settingEnabled && !runningInManager
             val power = context.getSystemService(PowerManager::class.java)
             val notifications = context.getSystemService(android.app.NotificationManager::class.java)
             val channel = notifications.getNotificationChannel(PaymentAccessibilityService.NOTICE_CHANNEL)
@@ -115,7 +136,9 @@ internal data class PaymentSystemStatus(
                     (Build.VERSION.SDK_INT < 33 ||
                         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED),
                 notificationChannelEnabled = channel?.let { it.importance != android.app.NotificationManager.IMPORTANCE_NONE },
-                deviceLocked = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+                deviceLocked = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked,
+                settingEnabled = settingEnabled,
+                serviceMalfunctioning = malfunctioning
             )
         }
     }

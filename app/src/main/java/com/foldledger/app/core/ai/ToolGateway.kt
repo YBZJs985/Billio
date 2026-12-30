@@ -485,41 +485,84 @@ internal class ToolGateway(private val http: Transport=HttpsTransport) {
         return spanCount>=2 && (normNote.length-spanCount)<=2
     }
 
+    private fun optNonNullString(obj: JSONObject, key: String): String {
+        if (!obj.has(key) || obj.isNull(key)) return ""
+        val value = obj.opt(key) ?: return ""
+        return when (value) {
+            is String -> value.trim()
+            is Number -> value.toString().trim()
+            else -> ""
+        }
+    }
+
+    private val noteSynonymGroups = listOf(
+        setOf("吃饭", "用餐", "就餐", "餐饮", "干饭", "聚餐", "点餐", "早饭", "早餐", "午饭", "午餐", "晚饭", "晚餐", "夜宵", "宵夜"),
+        setOf("打车", "乘车", "坐车", "出行", "交通", "车费", "路费", "地铁", "公交"),
+        setOf("购物", "买东西", "网购", "日用")
+    )
+
+    private fun synonymGroundedNote(modelNote: String, raw: String): String? {
+        val group = noteSynonymGroups.firstOrNull { modelNote in it } ?: return null
+        return group.firstOrNull { it != modelNote && raw.contains(it, ignoreCase = true) }
+    }
+
     private fun entries(items:JSONArray,raw:String,today:LocalDate):Record {
         require(items.length() in 1..12)
         require(!nonOrdinaryTransactionGuard.containsMatchIn(raw))
         val inferred=LocalRules.quickAction(NaturalText(raw),today) as? Record
         val values=mutableListOf<Long>()
         val anyModelAccountProvided = (0 until items.length()).any { idx ->
-            items.getJSONObject(idx).optString("account").trim().isNotEmpty()
+            optNonNullString(items.getJSONObject(idx), "account").isNotEmpty()
         }
+        val allowedKeys = setOf("note","direction","amount","date","hour","offset","aa","category","account")
         val entries=List(items.length()) { i ->
             val obj=items.getJSONObject(i)
-            require(obj.keys().asSequence().all { it in setOf("note","direction","amount","date","hour","offset","aa","category","account") })
-            val note=(obj.get("note") as String).trim()
-            require(note.length in 1..40 && noteGroundedIn(note,raw))
-            val type=TransactionType.valueOf(obj.getString("direction"))
+            require(obj.keys().asSequence().all { it in allowedKeys || obj.isNull(it) })
+            val modelCategory=optNonNullString(obj, "category").takeIf { it.length in 1..40 && it.none(Char::isISOControl) }
+            val modelAccount=optNonNullString(obj, "account").takeIf { it.length in 1..40 && it.none(Char::isISOControl) }
+            val sharedAccount = if (items.length() > 1) {
+                if (!anyModelAccountProvided) extractAllAccountHints(raw).singleOrNull() else null
+            } else extractAccountHint(raw)
+            val resolvedAccount=modelAccount?.takeIf { accountGroundedIn(it,raw) } ?: sharedAccount
+            val rawNote = optNonNullString(obj, "note")
+            val note = when {
+                rawNote.length in 1..40 && noteGroundedIn(rawNote, raw) -> rawNote
+                rawNote.isEmpty() && modelCategory != null && noteGroundedIn(modelCategory, raw) -> modelCategory
+                rawNote.length in 1..40 -> synonymGroundedNote(rawNote, raw)
+                    ?: throw IllegalArgumentException("Unmatched note")
+                else -> throw IllegalArgumentException("Unmatched note")
+            }
+            val rawDir = optNonNullString(obj, "direction").uppercase()
+            val type=TransactionType.valueOf(rawDir.ifEmpty { "EXPENSE" })
             if (type==TransactionType.INCOME) require(Regex("收|到手|赚|工资|奖金|入账|入帐|进账|发薪").containsMatchIn(raw))
             else if(items.length()==1) require(!Regex("收到|工资|奖金|入账|入帐|进账|发薪").containsMatchIn(raw) || raw.contains("AA",true))
             val hint=inferred?.entries?.takeIf { it.size==items.length() }?.get(i)
-            val day=LocalDate.parse(obj.optString("date",(hint?.day ?: today).toString()))
+            val rawDate = optNonNullString(obj, "date")
+            val day=if (rawDate.isNotEmpty()) LocalDate.parse(rawDate) else (hint?.day ?: today)
             require(day.year>=1900 && day<=today)
-            val hour=if(obj.has("hour")) (obj.get("hour") as Int).also { require(it in 0..23) } else hint?.hour
-            val amount=requireNotNull(Amounts.parse(obj.get("amount") as String))
+            val hour = if (obj.has("hour") && !obj.isNull("hour")) {
+                when (val h = obj.get("hour")) {
+                    is Number -> {
+                        val intVal = h.toInt()
+                        require(h.toDouble() == intVal.toDouble() && intVal in 0..23)
+                        intVal
+                    }
+                    is String -> h.trim().takeIf { it.isNotEmpty() }?.toInt()?.also { require(it in 0..23) } ?: hint?.hour
+                    else -> throw IllegalArgumentException("Invalid hour")
+                }
+            } else hint?.hour
+            val rawAmount = optNonNullString(obj, "amount").trimStart('¥', '￥')
+            val amount=requireNotNull(Amounts.parse(rawAmount))
             values+=amount
-            val credit=obj.optString("offset").takeUnless { it.isEmpty() || it=="0" }?.let { requireNotNull(Amounts.parse(it)) } ?: 0L
-            val aa=if(obj.has("aa")) obj.get("aa") as Boolean else false
+            val rawOffset = optNonNullString(obj, "offset").trimStart('¥', '￥')
+            val credit=rawOffset.takeUnless { it.isEmpty() || it=="0" || it=="0.0" || it=="0.00" }
+                ?.let { requireNotNull(Amounts.parse(it)) } ?: 0L
+            val aa=if(obj.has("aa") && !obj.isNull("aa")) obj.get("aa") as Boolean else false
             if(credit>0) {
                 require(type==TransactionType.EXPENSE && credit<=amount && raw.contains(if(aa) "AA" else "退",true))
                 values+=credit
             } else require(!aa)
-            val modelCategory=obj.optString("category").trim().takeIf { it.length in 1..40 && it.none(Char::isISOControl) }
             val resolvedCategory=modelCategory ?: if(type==TransactionType.EXPENSE) inferExpense(note) ?: "其他" else "其他"
-            val sharedAccount = if (items.length() > 1) {
-                if (!anyModelAccountProvided) extractAllAccountHints(raw).singleOrNull() else null
-            } else extractAccountHint(raw)
-            val modelAccount=obj.optString("account").trim().takeIf { it.length in 1..40 && it.none(Char::isISOControl) }
-            val resolvedAccount=modelAccount?.takeIf { accountGroundedIn(it,raw) } ?: sharedAccount
             Entry(note,amount,resolvedCategory,day,hour,type,credit,aa,account=resolvedAccount)
         }
         require(raw.contains("AA",true)==entries.any { it.aa })

@@ -9,7 +9,8 @@ internal data class BankNoticeEvidence(
     val cardTail: String?,
     val viaThirdParty: Boolean,
     val sourcePackage: String,
-    val viaPackage: String? = null
+    val viaPackage: String? = null,
+    val merchant: String? = null
 ) {
     fun displayMerchant(): String = buildString {
         append(bankName?.takeIf { it.isNotBlank() } ?: "银行卡")
@@ -25,7 +26,7 @@ internal data class BankNoticeEvidence(
         sourcePackage = PaymentSource.BANK_CARD.packageName,
         detectedType = TransactionType.EXPENSE,
         amountMinor = amountMinor,
-        merchant = null,
+        merchant = merchant,
         paymentChannel = displayMerchant(),
         dedupKey = PaymentReceiptRules.identityKey(PaymentSource.BANK_CARD, "$sourcePackage:$identitySeed"),
         capturedAtEpochMs = atEpochMs,
@@ -214,6 +215,7 @@ internal object BankNoticeParser {
             m.groupValues.drop(1).firstOrNull { it.isNotBlank() }
         }
         val viaThirdParty = thirdPartyKeywords.any { combined.contains(it, ignoreCase = true) }
+        val merchant = extractMerchant(stripped, resolvedBank)
         val format = if (postfixed) "币种后置" else "标准金额"
         return "已匹配银行卡支出动账 · $format" to BankNoticeEvidence(
             amountMinor = minor,
@@ -224,8 +226,44 @@ internal object BankNoticeParser {
             viaPackage = listOfNotNull(
                 PaymentSource.ALIPAY.takeIf { "支付宝" in combined },
                 PaymentSource.WECHAT.takeIf { "微信" in combined || "财付通" in combined }
-            ).singleOrNull()?.packageName
+            ).singleOrNull()?.packageName,
+            merchant = merchant
         )
+    }
+
+    private val bankMerchantPatterns = listOf(
+        Regex("""(?:交易商户|消费商户|特约商户|收款方|收款商户|商户名称|商户)[：:\s]+([^，。,！!；;\r\n¥￥]{2,36})"""),
+        Regex("""(?:在|于)\s*([^，。,！!；;\s¥￥]{2,32}?)\s*(?:消费|付款|支付|刷卡|扣款|支出)"""),
+        Regex("""向\s*([^，。,！!；;\s¥￥]{2,32}?)\s*(?:付款|支付|转账)""")
+    )
+
+    private val dateLikeInBank = Regex("""\d{2,4}年|\d{1,2}月\d{1,2}[日号]?|\d{1,2}[点时:]\d{0,2}|\d{4}[-/.]\d{1,2}""")
+    private val genericBankLocations = setOf(
+        "今日", "今天", "昨日", "昨天", "网上", "境外", "境内", "线上", "线下",
+        "本行", "他行", "ATM", "柜面", "手机", "国内", "国外", "当地", "本地", "渠道"
+    )
+
+    private fun extractMerchant(text: String, bankName: String?): String? {
+        val channelOnly = setOf(
+            "支付宝", "微信", "微信支付", "财付通", "云闪付", "银联", "网联", "快捷支付",
+            "网上支付", "网上消费", "网银支付", "银联支付", "银行卡", "信用卡", "储蓄卡", "借记卡",
+            "美团支付", "京东支付", "抖音支付", "手机银行", "网上银行", "POS", "消费", "支出", "扣款"
+        )
+        for (pattern in bankMerchantPatterns) {
+            val raw = pattern.find(text)?.groupValues?.getOrNull(1)?.trim()
+                ?.trim('(', '（', ')', '）', '【', '】', ' ', '：', ':') ?: continue
+            // 去掉前导支付渠道前缀（例如 "财付通-星巴克" / "支付宝-瑞幸咖啡" -> "星巴克" / "瑞幸咖啡"）
+            val strippedPrefix = raw.replace(Regex("""^(?:财付通|支付宝|微信支付|微信|银联|网联|云闪付|美团支付|京东支付)[-—·/：\s]+"""), "").trim()
+            val candidate = strippedPrefix.ifEmpty { raw }
+            if (candidate.length !in 2..36) continue
+            if (candidate in channelOnly || candidate in genericBankLocations || candidate == bankName || bankNamePatterns.any { candidate == it }) continue
+            if (com.foldledger.app.core.data.TransactionIconMatcher.isChannel(candidate)) continue
+            if (dateLikeInBank.containsMatchIn(candidate)) continue
+            if (Regex("""\d{6,}|尾号|余额|额度|人民币|RMB|CNY|[¥￥]|\d+\.\d{2}""").containsMatchIn(candidate)) continue
+            if (!candidate.any(Char::isLetter)) continue
+            return candidate
+        }
+        return null
     }
 
     fun incomeChannel(pkg: String, title: String, body: String): String? {

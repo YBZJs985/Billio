@@ -21,9 +21,22 @@ internal object PaymentDirectRules {
     private val merchantSuccess = setOf("支付成功", "付款成功", "交易成功", "付款完成", "已付款")
     private val transferSuccess = setOf("转账完成", "转账已成功", "转账成功", "已转账", "转账已发出", "已转出", "已发起转账", "转出成功", "待对方确认收款", "等待对方确认收钱")
     private val packetSuccess = sentPacketMarkers
-    private val chrome = setOf("完成", "关闭", "返回", "支付成功", "付款成功", "交易成功", "转账成功", "红包已发出",
-        "微信支付", "微信支付凭证", "支付宝", "支付宝支付", "图标", "查看详情", "账单详情", "交易详情", "服务详情",
-        "返回商家", "支付", "付款", "交易", "成功", "红包", "转账")
+    private val chrome = setOf("完成", "关闭", "返回", "支付成功", "付款成功", "交易成功", "付款完成", "已付款",
+        "转账成功", "红包已发出", "微信支付", "微信支付凭证", "支付宝", "支付宝支付", "图标", "查看详情",
+        "账单详情", "交易详情", "服务详情", "查看账单详情", "返回商家", "支付", "付款", "交易", "成功",
+        "红包", "转账", "服务", "喜欢", "小程序", "收款方", "收款人", "商户", "商户名称", "商户全称",
+        "商家", "商家名称", "商品", "商品名称", "当前状态", "交易状态", "支付状态", "订单状态",
+        "付款方式", "支付方式", "交易方式", "零钱", "零钱通", "微信零钱", "亲属卡", "花呗", "余额宝",
+        "信用卡", "储蓄卡", "借记卡", "银行卡", "支付有礼", "摇一摇", "收单机构", "交易服务",
+        "对订单有疑惑", "发起群收款", "支付时间", "付款时间", "交易时间", "交易单号", "商户单号",
+        "支付单号", "订单号", "订单编号", "实付金额", "付款金额", "支付金额", "总金额", "更多")
+    private val metadataFragments = listOf(
+        "支付成功", "付款成功", "交易成功", "实付金额", "付款金额", "支付金额", "优惠", "立减",
+        "积分", "余额", "查看", "详情", "首页", "有礼", "免费领", "满减", "领券", "人喜欢",
+        "支付时间", "付款时间", "交易时间", "付款方式", "支付方式", "当前状态", "收单机构",
+        "财付通", "清算机构", "有疑惑", "群收款", "尾号", "零钱", "信用卡", "储蓄卡", "借记卡"
+    )
+    private val dateLikeToken = Regex("""\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}""")
     /** 微信小程序支付完成页常只显示“返回商家”，没有可见的“支付成功”字样。 */
     private val returnToMerchant = setOf("返回商家")
     private val incoming = listOf("收款成功", "收款到账", "已收款", "已收钱", "收到转账", "向您转账", "向你转账", "转账给您", "转账给你", "已到账", "转账到账",
@@ -119,20 +132,55 @@ internal object PaymentDirectRules {
         return candidates.singleOrNull()
     }
 
+    internal fun extractMerchant(fields: ReceiptFields): String? {
+        val labelled = fields.merchants.map(String::trim)
+            .filter { it.length in 2..40 && it !in chrome && !containsAny(it, metadataFragments) }
+            .distinct().singleOrNull()
+        if (labelled != null) return labelled
+        val tokens = normalizeTokens(fields)
+        if (tokens.isEmpty()) return null
+        val scan = amountsIn(tokens, PaymentKind.MERCHANT)
+        val amountIndices = scan.found.map { it.tokenIndex }.toMutableSet()
+        // 也把独立负号金额（如 -1799.00）纳入锚点位置，便于紧邻商户提取
+        tokens.forEachIndexed { idx, tok ->
+            if (Regex("""^[-−－][0-9]{1,8}(?:,[0-9]{3})*\.[0-9]{2}$""").matches(tok)) amountIndices += idx
+        }
+        return candidateMerchant(tokens, amountIndices)
+    }
+
     private fun candidateMerchant(tokens: List<String>, amountTokens: Set<Int>): String? {
-        val candidates = tokens.mapIndexedNotNull { index, token ->
-            when {
-                index in amountTokens -> null
-                token in chrome || token in merchantSuccess || token in transferSuccess || token in packetSuccess -> null
-                token.length !in 2..40 -> null
-                token.contains("单号") || token.contains("交易号") || token.matches(paymentId) && token.any(Char::isDigit) -> null
-                token.any { it in "¥￥" } || token.matches(Regex("""[0-9.,%-]+""")) -> null
-                containsAny(token, listOf("支付成功", "付款成功", "实付金额", "付款金额", "优惠", "积分", "余额", "查看", "详情", "首页")) -> null
-                token.startsWith("实付") || token.startsWith("付款金额") || token.startsWith("支付金额") -> null
-                else -> token
+        val anchorIndices = buildSet {
+            addAll(amountTokens)
+            tokens.forEachIndexed { idx, tok ->
+                if (tok in merchantSuccess || tok in returnToMerchant) add(idx)
             }
         }
-        return candidates.firstOrNull()
+        val candidates = tokens.mapIndexedNotNull { index, token ->
+            val keyPrefix = token.substringBefore('：').substringBefore(':').trim()
+            when {
+                index in amountTokens -> null
+                token in chrome || keyPrefix in chrome || token in merchantSuccess || token in transferSuccess || token in packetSuccess -> null
+                token.length !in 2..40 -> null
+                !token.any(Char::isLetter) -> null
+                token.contains("单号") || token.contains("交易号") || token.matches(paymentId) && token.any(Char::isDigit) -> null
+                dateLikeToken.containsMatchIn(token) -> null
+                token.any { it in "¥￥" } || token.matches(Regex("""[0-9.,%+\-−－]+""")) -> null
+                containsAny(token, metadataFragments) -> null
+                token.startsWith("实付") || token.startsWith("付款金额") || token.startsWith("支付金额") -> null
+                else -> index to token
+            }
+        }
+        if (candidates.isEmpty()) return null
+        // 优先选择紧邻实付金额或成功状态的商户名（微信支付成功页：支付成功 -> 商户名 -> ¥金额 / -金额 -> 商户名）
+        if (anchorIndices.isNotEmpty()) {
+            val near = candidates.minByOrNull { (idx, _) ->
+                anchorIndices.minOf { anchor -> kotlin.math.abs(idx - anchor) }
+            }
+            if (near != null && anchorIndices.minOf { kotlin.math.abs(near.first - it) } <= 2) {
+                return near.second
+            }
+        }
+        return candidates.first().second
     }
 
     fun match(

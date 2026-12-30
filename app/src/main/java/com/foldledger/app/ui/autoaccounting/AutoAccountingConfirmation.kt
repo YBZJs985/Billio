@@ -262,22 +262,30 @@ internal fun PaymentConfirmation(
     }
     val preferDining = rememberSaveable(record.id) { record.prefersDining() }
     val initial = PaymentDraft(record).let { if (preferDining) it.diningDefault(categories) else it }
-    var note by rememberSaveable { mutableStateOf(initial.note) }
-    var picked by rememberSaveable { mutableStateOf(false) }
-    var pickedPrimary by rememberSaveable { mutableStateOf<Long?>(null) }
-    var pickedChild by rememberSaveable { mutableStateOf<Long?>(null) }
+    var note by rememberSaveable(record.id) { mutableStateOf(initial.note) }
+    var noteEdited by rememberSaveable(record.id) { mutableStateOf(false) }
+    var picked by rememberSaveable(record.id) { mutableStateOf(false) }
+    var pickedPrimary by rememberSaveable(record.id) { mutableStateOf<Long?>(null) }
+    var pickedChild by rememberSaveable(record.id) { mutableStateOf<Long?>(null) }
     val primary = if (picked) pickedPrimary else initial.primaryId
     val child = if (picked) pickedChild else initial.childId
     val amountEditable = forceAmountInput || record.amountMinor <= 0L
-    var amountText by rememberSaveable {
+    var amountText by rememberSaveable(record.id) {
         mutableStateOf(record.amountMinor.takeIf { it > 0L }?.let(MoneyFormatter::formatEdit).orEmpty())
     }
-    // A delayed matching payment notice can complete an already visible draft.
-    // Leave all user edits, including deliberately cleared fields, untouched.
-    var amountEdited by rememberSaveable { mutableStateOf(false) }
+    // 延迟补抓到的金额、商户或商品内容实时回填到已弹出的确认窗；用户手改/手删后绝不覆盖。
+    var amountEdited by rememberSaveable(record.id) { mutableStateOf(false) }
     LaunchedEffect(record.id, record.amountMinor) {
         if (!amountEdited && amountText.isEmpty() && record.amountMinor > 0L) {
             amountText = MoneyFormatter.formatEdit(record.amountMinor)
+        }
+    }
+    LaunchedEffect(record.id, record.merchant, record.suggestedNote, record.displayName) {
+        if (!noteEdited && note.isBlank()) {
+            val fresh = record.suggestedNote.ifEmpty {
+                record.merchant?.takeUnless(com.foldledger.app.core.data.TransactionIconMatcher::isChannel).orEmpty()
+            }
+            if (fresh.isNotBlank()) note = fresh
         }
     }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -315,8 +323,9 @@ internal fun PaymentConfirmation(
     }
 
     val draftWrites = remember { Mutex() }
-    LaunchedEffect(draft, busy, categories.isEmpty()) {
-        if (busy || test || (preferDining && categories.isEmpty())) return@LaunchedEffect
+    val hasUserEdit = noteEdited || amountEdited || picked
+    LaunchedEffect(draft, busy, categories.isEmpty(), hasUserEdit) {
+        if (busy || test || !hasUserEdit || (preferDining && categories.isEmpty())) return@LaunchedEffect
         try { draftWrites.withLock { if (!busy) repository.save(record.id, draft) } }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) {
@@ -352,7 +361,7 @@ internal fun PaymentConfirmation(
                         repository.confirm(record.id, payment, asNew = review, claim = claim)
                     }
                     false -> repository.ignore(record.id)
-                    null -> { repository.save(record.id, draft); true }
+                    null -> { if (hasUserEdit) repository.save(record.id, draft); true }
                 } }
                 if (done) {
                     if (confirm == true && !test) feedback?.perform(view, FeedbackCue.Saved)
@@ -386,6 +395,7 @@ internal fun PaymentConfirmation(
         modifier = Modifier.widthIn(max = dialogWidth).fillMaxWidth()
             .onGloballyPositioned { onPanelLaidOut?.invoke() },
         presentationOverride = resolveOverlayPresentation(spec),
+        dismissOnClickOutside = false,
         size = OverlaySize.AUTO_PAYMENT,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = if (outer) 7.dp else 10.dp),
         open = open,
@@ -416,9 +426,12 @@ internal fun PaymentConfirmation(
                     if (prior != null) {
                         val delta = if (prior.differenceMs < 1000) "不足 1 秒" else "${prior.differenceMs / 1000} 秒"
                         val amount = if (prior.amount > 0) MoneyFormatter.formatDisplay(prior.amount) else "金额待补"
+                        val discountHint = if (prior.amount > record.amountMinor && record.amountMinor > 0L && prior.differenceMs <= 30_000L) {
+                            " · 少付 ${MoneyFormatter.formatDisplay(prior.amount - record.amountMinor)} 疑似立减"
+                        } else ""
                         val label = if ((record.possibleCount ?: 0) > 1) "${record.possibleCount} 笔相似" else "上一笔"
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("$label · ${prior.state}", Modifier.weight(1f),
+                            Text("$label · ${prior.state}$discountHint", Modifier.weight(1f),
                                 color = RedesignTokens.InkSecondary, fontSize = 13.sp)
                             Text("相差 $delta", color = RedesignTokens.InkSecondary, fontSize = 13.sp)
                         }
@@ -475,7 +488,10 @@ internal fun PaymentConfirmation(
                     amountEdited = true
                     amountText = next.filter { it.isDigit() || it == '.' }.take(12)
                 },
-                amountEditable, note, { note = it.take(80) }, wide, outer, ime.isImeVisible, modifier,
+                amountEditable, note, {
+                    noteEdited = true
+                    note = it.take(80)
+                }, wide, outer, ime.isImeVisible, modifier,
                 if (record.detectedType == com.foldledger.app.core.model.TransactionType.INCOME) "到账金额" else "实付金额",
                 if (record.merchant.isNullOrBlank() && record.suggestedNote.isBlank()) "输入商户或备注" else "填写备注"
             )

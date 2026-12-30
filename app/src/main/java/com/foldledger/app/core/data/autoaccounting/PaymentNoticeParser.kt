@@ -161,25 +161,34 @@ internal object PaymentNoticeParser {
         return values.mapNotNull { PaymentReceiptRules.parseMinor(it) }.distinct()
     }
 
-    private val excludedMerchantTokens = setOf("支付宝", "微信", "微信支付", "花呗", "借呗", "余额", "余额宝", "零钱", "银行卡")
+    private val excludedMerchantTokens = setOf(
+        "支付宝", "微信", "微信支付", "花呗", "借呗", "余额", "余额宝", "零钱", "零钱通",
+        "银行卡", "信用卡", "储蓄卡", "借记卡", "财付通", "云闪付", "付款", "支付", "消费", "支出"
+    )
     private val dateLikeMerchant = Regex("""\d{2,4}年|\d{1,2}月\d{1,2}[日号]|\d{1,2}[点时分]""")
 
     private fun merchantFrom(source: PaymentSource, text: String): String? {
+        val cleaned = balanceSegment.replace(text, " ").replace(discountClause, " ")
         val patterns = listOf(
-            Regex("""(?:商户|商家|收款方|付款给)[：:\s]([^，。,！!\r\n]{1,40})"""),
-            Regex("""(?:向|给)([^，。,！!\s¥￥]{1,30}?)(?:付款|支付|转账)"""),
-            Regex("""(?<![现存])在([^，。,！!\r\n]{1,40}?)有一笔"""),
-            Regex("""(?<![现存])在([^，。,！!\r\n]{1,40}?)(?:消费|付款|支付)"""),
-            Regex("""(?:已支付|付款给)([^，。,！!\s¥￥]{1,30})""")
+            Regex("""(?:商户全称|商户名称|商家名称|收款商户|交易对方|收款方|收款人|商户|商家|付款给)[：:\s]+([^，。,！!；;\s\r\n¥￥]{1,40})"""),
+            Regex("""(?:向|给)\s*([^，。,！!；;\s¥￥]{1,30}?)\s*(?:付款|支付|转账|消费)"""),
+            Regex("""(?<![现存])在\s*([^，。,！!；;\r\n¥￥]{1,40}?)\s*有一笔"""),
+            Regex("""(?<![现存])在\s*([^，。,！!；;\r\n¥￥]{1,40}?)\s*(?:消费|付款|支付|扣款)"""),
+            Regex("""(?:已支付|付款给)\s*([^，。,！!；;\s¥￥]{1,30})""")
         )
         val found = patterns.firstNotNullOfOrNull { pattern ->
-            pattern.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf {
-                it.length in 2..40 && it !in excludedMerchantTokens && !dateLikeMerchant.containsMatchIn(it)
-            }
+            pattern.find(cleaned)?.groupValues?.getOrNull(1)?.trim()
+                ?.replace(Regex("""(?:实付|付款|支付|金额|消费|扣款|支出).*$"""), "")
+                ?.trimEnd('(', '（', '：', ':', ' ')
+                ?.takeIf {
+                    it.length in 2..40 && it !in excludedMerchantTokens && !dateLikeMerchant.containsMatchIn(it) &&
+                        !it.matches(Regex("""[0-9.,元人民币¥￥]+""")) &&
+                        listOf("支出", "消费", "付款", "支付", "扣款", "余额", "元").none { w -> it == w }
+                }
         }
-        if (found != null && !found.matches(Regex("""[0-9.元人民币]+"""))) return found
+        if (found != null) return found
         return listOf("美团外卖", "美团", "饿了么", "盒马", "瑞幸咖啡", "星巴克", "滴滴出行", "京东", "淘宝",
-            "拼多多", "抖音", "携程", "12306").plus(MerchantReceipts.apps.values).firstOrNull { it in text }
+            "拼多多", "抖音", "携程", "12306", "麦当劳", "肯德基", "霸王茶姬", "喜茶", "奈雪", "蜜雪冰城").plus(MerchantReceipts.apps.values).firstOrNull { it in cleaned }
     }
 
     internal fun isNew(n: Notification, posted: Long, now: Long, connectedAt: Long, fresh: Boolean): Boolean =
@@ -214,7 +223,8 @@ internal object PaymentNoticeParser {
         val body = visibleBody(n) ?: return Result("通知正文缺失或属于会话")
         val reference = referenceLabel.findAll(body).map { it.groupValues[1] }.distinct().singleOrNull()
             ?.let { PaymentReceiptRules.identityKey(source, "id:$it") }
-        val combined = compact("$title " + referenceLabel.replace(body, " "))
+        val rawCombined = "$title " + referenceLabel.replace(body, " ")
+        val combined = compact(rawCombined)
         if (combined.length > 360 || combined.any { it == '\u0000' }) return Result("通知正文超限")
         if (source == PaymentSource.ALIPAY && AlipayFamily.contains(combined)) {
             if (n.extras.containsKey(Notification.EXTRA_TEXT_LINES)) return Result("亲情卡多条通知不合并")
@@ -269,7 +279,7 @@ internal object PaymentNoticeParser {
         }
         if (amounts.size > 1 && (kind == PaymentKind.TRANSFER || selected?.size != 1)) return Result("通知出现多个金额，未自动采用")
         val merchant = when (kind) {
-            PaymentKind.MERCHANT -> merchantFrom(source, combined)
+            PaymentKind.MERCHANT -> merchantFrom(source, rawCombined)
             PaymentKind.TRANSFER -> TransferRecipient.notice(combined) ?: if (source == PaymentSource.WECHAT) "微信转账" else "支付宝转账"
             PaymentKind.RED_PACKET -> if (source == PaymentSource.WECHAT) "微信红包" else "支付宝红包"
         }

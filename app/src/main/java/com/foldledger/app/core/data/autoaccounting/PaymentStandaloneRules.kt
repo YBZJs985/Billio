@@ -24,8 +24,11 @@ internal object PaymentStandaloneRules {
     private val stateLabels = setOf("当前状态", "交易状态", "支付状态", "订单状态", "交易结果")
     private val successStates = setOf("支付成功", "付款成功", "交易成功")
     private val timeLabels = setOf("支付时间", "付款时间", "交易时间")
-    private val idLabels = setOf("支付单号", "支付订单号", "交易单号", "交易号", "商户单号")
-    private val merchantLabels = setOf("商户名称", "商户全称", "商户", "商家名称", "商家", "收款方", "收款人")
+    private val primaryIdLabels = setOf("支付单号", "支付订单号", "交易单号", "交易号")
+    private val merchantIdLabels = setOf("商户单号")
+    private val idLabels = primaryIdLabels + merchantIdLabels
+    private val merchantLabels = setOf("商户名称", "商户全称", "商户", "商家名称", "商家", "收款方", "收款人", "收款商户", "交易对方")
+    private val signedDecimalAmount = Regex("""^[-−－]((?:0|[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)\.[0-9]{2})$""")
     private val receiptAnchors = setOf(
         "返回商家", "查看账单详情", "交易单号", "支付单号", "商户单号", "支付时间", "付款时间",
         "交易时间", "付款方式", "支付方式", "商品", "商品名称", "商户名称", "商户全称"
@@ -34,7 +37,7 @@ internal object PaymentStandaloneRules {
     private val yuanInline = Regex("""((?:0|[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)(?:\.[0-9]{1,2})?)元""")
     private val plainAmount = Regex("""(?:0|[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)(?:\.[0-9]{1,2})?""")
     private val transactionId = Regex("[A-Za-z0-9-]{8,80}")
-    private val dateParts = Regex("""(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?\s+(\d{1,2})\s*[:：时点]\s*(\d{1,2})(?:\s*[:：分]\s*(\d{1,2})\s*秒?)?""")
+    private val dateParts = Regex("""(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})(?:\s*日\s*|\s+)(\d{1,2})\s*[:：时点]\s*(\d{1,2})(?:\s*[:：分]\s*(\d{1,2})\s*秒?)?""")
     private val discountMarkers = listOf("优惠", "立减", "原价", "积分", "折扣", "节省", "返现", "红包", "券", "奖励")
     private val failures = listOf(
         "支付失败", "付款失败", "交易失败", "已取消", "取消支付", "支付取消", "付款取消", "已撤销",
@@ -158,6 +161,21 @@ internal object PaymentStandaloneRules {
         return found.distinct().singleOrNull()
     }
 
+    /** 微信交易详情/订单结果页顶部常直接显示无币符负号金额（如 -1799.00），仅在带标签成功态与近期时间双重校验下兜底使用。 */
+    private fun signedOutcomeAmount(tokens: List<String>): Long? {
+        val found = mutableListOf<Long>()
+        for (index in tokens.indices) {
+            val token = tokens[index]
+            val discountContext = (maxOf(0, index - 2)..minOf(tokens.lastIndex, index + 1)).any { j ->
+                j != index && discountMarkers.any { it in tokens[j] }
+            }
+            if (discountContext) continue
+            val match = signedDecimalAmount.matchEntire(token) ?: continue
+            PaymentReceiptRules.parseMinor("¥${match.groupValues[1]}")?.let { found += it }
+        }
+        return found.distinct().singleOrNull()
+    }
+
     private fun parseTime(raw: String, zone: ZoneId): Long? {
         val m = dateParts.find(raw) ?: return null
         val values = m.groupValues.drop(1)
@@ -227,10 +245,14 @@ internal object PaymentStandaloneRules {
 
         // 先按页面提取文本，再由具体解析器要求“支付成功/付款成功/交易成功”等强状态。
         // 这里复用严格成功页分支，但要求存在回执锚点（返回商家、单号、付款方式、商户标签等），
+        // 或微信专属钱包成功页（WECHAT_WALLET）中具备「支付成功 + 唯一金额 + 明确商户 + 完成」，
         // 且绝不允许缺金额的手动模式，避免把普通小程序宣传页里的“支付成功”文案当作回执。
         val direct = PaymentDirectRules.match(source, fields, observedAt, zone, session, null, false, trace)
-        if (direct != null && !direct.manualAmount && direct.amountMinor > 0L && hasReceiptAnchor(raw) &&
-            visibleAmount == direct.amountMinor
+        val conciseWalletSuccess = route == PaymentRoute.WECHAT_WALLET &&
+            raw.any { it.trimEnd('！', '!', '。', '.') in successStates } &&
+            ("完成" in raw || fields.nativeCompletion)
+        if (direct != null && !direct.manualAmount && direct.amountMinor > 0L &&
+            (hasReceiptAnchor(raw) || conciseWalletSuccess) && visibleAmount == direct.amountMinor
         ) {
             val candidate = direct.merchant
             val chosen = rawMerchants.singleOrNull()
@@ -246,13 +268,14 @@ internal object PaymentStandaloneRules {
         if (failures.any { it in joined } || incoming.any { it in joined } || authentication.any { it in joined } ||
             "待领取" in joined || "未领取" in joined || "已过期" in joined || "已退回" in joined
         ) return reject(PaymentStep.SUCCESS, "候选页是失败、未完成、退款或入账页面")
-        if (raw.any { it in moneyWords || it.contains("转账给") || it.contains("群收款") }) {
+        if (raw.any { it in moneyWords || it.contains("转账给") || (it != "发起群收款" && it.contains("群收款")) }) {
             return reject(PaymentStep.RULE, "候选页是转账、红包或收款，不按独立消费采纳")
         }
         if (!labelledSuccess(raw)) {
             return reject(PaymentStep.SUCCESS, "独立候选缺少带标签的支付成功状态")
         }
-        val minor = visibleAmount ?: return reject(PaymentStep.AMOUNT, "独立候选缺少唯一且带上下文的人民币实付金额")
+        val minor = visibleAmount ?: signedOutcomeAmount(raw)
+            ?: return reject(PaymentStep.AMOUNT, "独立候选缺少唯一且带上下文的人民币实付金额")
         // 订单结果/详情页常被用户从历史里重新打开。只有近期发生且有近期付款时间的页面才可入候选。
         val rawTimes = (fields.paymentTimes + labelledValues(raw, timeLabels)).distinct()
         val parsedTimes = rawTimes.mapNotNull { parseTime(it, zone) }.distinct()
@@ -262,14 +285,20 @@ internal object PaymentStandaloneRules {
         if (paidAt !in (observedAt - STANDALONE_FRESH_MS)..(observedAt + 5_000L)) {
             return reject(PaymentStep.RULE, "订单结果候选的付款时间不在本次现场时效内")
         }
-        val rawIds = (fields.paymentIds + labelledValues(raw, idLabels)).map { it.filterNot(Char::isWhitespace) }
-            .distinct()
-        if (rawIds.size > 1) return reject(PaymentStep.RULE, "独立候选的交易标识互相冲突")
-        val identity = rawIds.singleOrNull()
+        // 微信账单详情页会同时展示「交易单号」和「商户单号」，属同一笔交易的主/辅单号，不判冲突：
+        // 优先取主交易单号，无主单号时回退商户单号；同类单号出现多个不同值才拒绝。
+        val primaryIds = (fields.paymentIds + labelledValues(raw, primaryIdLabels))
+            .map { it.filterNot(Char::isWhitespace) }.filter(String::isNotEmpty).distinct()
+        if (primaryIds.size > 1) return reject(PaymentStep.RULE, "独立候选的交易标识互相冲突")
+        val merchantIds = labelledValues(raw, merchantIdLabels)
+            .map { it.filterNot(Char::isWhitespace) }.filter(String::isNotEmpty).distinct()
+        if (primaryIds.isEmpty() && merchantIds.size > 1) return reject(PaymentStep.RULE, "独立候选的商户单号互相冲突")
+        val identity = primaryIds.singleOrNull() ?: merchantIds.singleOrNull()
         if (identity != null && !transactionId.matches(identity)) {
             return reject(PaymentStep.RULE, "独立候选的交易标识格式无效")
         }
         val merchant = rawMerchants.singleOrNull()
+            ?: PaymentDirectRules.extractMerchant(fields)?.takeUnless(::looksLikeMetadata)
         val identityValue = identity?.let { "id:$it" }
             ?: "time:$paidAt:amount:$minor:merchant:${merchant.orEmpty()}"
         trace?.invoke(PaymentStep.SUCCESS, "已适配候选页命中带标签的支付成功状态")

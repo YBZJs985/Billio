@@ -101,22 +101,20 @@ internal fun AutoAccountingSettings(
 ) {
     val context = LocalContext.current
     var guideOpen by rememberSaveable { mutableStateOf(false) }
-    PermissionGuide(guideOpen) { guideOpen = false }
+    PermissionGuide(guideOpen, diagnostics) { guideOpen = false }
     val noticeOnly = notificationOnlyBuild
-    fun permissionGranted() = if (noticeOnly) {
-        com.foldledger.app.core.data.autoaccounting.PaymentNoticeListener.authorized(context)
-    } else PaymentSystemStatus.read(context).authorized
-    var authorized by remember(context) { mutableStateOf(permissionGranted()) }
+    var systemStatus by remember(context) { mutableStateOf(PaymentSystemStatus.read(context)) }
+    val authorized = if (noticeOnly) systemStatus.listenerAuthorized else systemStatus.authorized
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) authorized = permissionGranted()
+            if (event == Lifecycle.Event.ON_RESUME) systemStatus = PaymentSystemStatus.read(context)
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        authorized = permissionGranted()
+        systemStatus = PaymentSystemStatus.read(context)
     }
     val openPermission: () -> Unit = {
         val target = if (noticeOnly) Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
@@ -131,7 +129,9 @@ internal fun AutoAccountingSettings(
     val popupStyle by preferences.paymentPopupStyle.collectAsStateWithLifecycle(PaymentPopupStyle.SYSTEM)
     val ocrFallbackEnabled by preferences.ocrFallbackEnabled.collectAsStateWithLifecycle(false)
     val diagnosticState by diagnostics.state.collectAsStateWithLifecycle()
-    LaunchedEffect(diagnosticState.connected, diagnosticState.listenerConnected) { authorized = permissionGranted() }
+    LaunchedEffect(diagnosticState.connected, diagnosticState.listenerConnected) {
+        systemStatus = PaymentSystemStatus.read(context)
+    }
     val scope = rememberCoroutineScope()
 
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -144,14 +144,15 @@ internal fun AutoAccountingSettings(
                 PaymentSettingsDivider(Modifier.padding(start = 38.dp))
                 PaymentSettingsLink("导入支付流水", BillioFeatureGlyph.DATA_MANAGEMENT, onImport)
                 PaymentSettingsDivider(Modifier.padding(start = 38.dp))
-                PaymentSettingsLink("权限开启指南 · ${android.os.Build.BRAND}", BillioFeatureGlyph.PERMISSION_SHIELD, { guideOpen = true })
+                PaymentSettingsLink("权限与防掉权指南 · ${android.os.Build.BRAND}", BillioFeatureGlyph.PERMISSION_SHIELD, { guideOpen = true })
             }
             PaymentRecognitionCard(
                 master = master,
                 noticeOnly = noticeOnly,
                 authorized = authorized,
-                connected = if (noticeOnly) diagnosticState.listenerConnected else diagnosticState.connected,
+                connected = if (noticeOnly) diagnosticState.listenerConnected else (diagnosticState.connected && !systemStatus.serviceMalfunctioning),
                 hasSources = sources.any { it in availablePaymentSources },
+                batteryExempt = systemStatus.batteryExempt,
                 onToggle = { scope.launch { preferences.setAutoAccountingEnabled(it) } },
                 onRequestPermission = { guideOpen = true }
             )
@@ -185,16 +186,19 @@ private fun PaymentRecognitionCard(
     authorized: Boolean,
     connected: Boolean,
     hasSources: Boolean,
+    batteryExempt: Boolean = true,
     onToggle: (Boolean) -> Unit,
     onRequestPermission: () -> Unit
 ) {
     val needsPermission = master && !authorized
+    val disconnected = master && authorized && !connected
     val recognizing = master && authorized && connected && hasSources
     val status = when {
         !master -> "已关闭"
         needsPermission -> "待授权"
+        disconnected -> "服务已断开 · 需重启权限"
         !hasSources -> "请选择支付应用"
-        !connected -> "服务未连接"
+        !noticeOnly && !batteryExempt -> "识别中 · 建议关闭电池优化"
         else -> "识别中"
     }
     SettingsCard {
@@ -210,8 +214,8 @@ private fun PaymentRecognitionCard(
                     ) {
                         Box(Modifier.size(6.dp).background(
                             when {
-                                recognizing -> Colors.IncomeGreen
-                                needsPermission -> Colors.ConflictBorderAmber
+                                recognizing && (noticeOnly || batteryExempt) -> Colors.IncomeGreen
+                                needsPermission || disconnected || (recognizing && !batteryExempt) -> Colors.ConflictBorderAmber
                                 else -> Colors.InkMuted
                             }, CircleShape
                         ))
@@ -223,15 +227,24 @@ private fun PaymentRecognitionCard(
         FoldLedgerBody(
             when {
                 noticeOnly && needsPermission -> "通知使用权允许读取设备通知。仅识别所选应用的支付信息。"
+                noticeOnly && disconnected -> "通知监听已断连，请重新开启通知使用权。"
                 noticeOnly -> "体验版仅识别所选应用的支付通知。"
                 needsPermission -> "授权后才读取所选应用的付款结果。"
+                disconnected -> "系统清理后台导致无障碍已断连，请先关闭再重新开启无障碍并设置防掉权。"
+                !batteryExempt && master -> "已连接；关闭电池优化并开启后台自启动可避免无障碍掉线。"
                 else -> "识别付款结果页与支付通知中的金额和商户。"
             },
             secondary = true
         )
-        FoldLedgerDisclosure(needsPermission) {
-            FoldLedgerPrimaryButton(if (noticeOnly) "管理通知使用权" else "前往授权",
-                onRequestPermission, Modifier.fillMaxWidth())
+        FoldLedgerDisclosure(needsPermission || disconnected) {
+            FoldLedgerPrimaryButton(
+                when {
+                    disconnected -> "前往修复与防掉权"
+                    noticeOnly -> "管理通知使用权"
+                    else -> "前往授权"
+                },
+                onRequestPermission, Modifier.fillMaxWidth()
+            )
         }
     }
 }
