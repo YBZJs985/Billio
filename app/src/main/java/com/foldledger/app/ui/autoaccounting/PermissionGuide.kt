@@ -1,7 +1,6 @@
 package com.foldledger.app.ui.autoaccounting
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
@@ -17,6 +16,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.foldledger.app.R
+import com.foldledger.app.core.data.autoaccounting.KeepAliveDefaults
+import com.foldledger.app.core.data.autoaccounting.OemKeepAliveIntents
 import com.foldledger.app.core.data.autoaccounting.PaymentDiagnostics
 import com.foldledger.app.core.data.autoaccounting.PaymentSystemStatus
 import com.foldledger.app.core.designsystem.FoldLedgerColors as Colors
@@ -34,7 +35,10 @@ internal fun deviceGuide(brand: String, maker: String): DeviceGuide {
         has("huawei") -> DeviceGuide("已安装的服务",
             "1. 设置 → 应用和服务 → 应用启动管理 → %s，关闭「自动管理」，三项全开（允许自启动、允许关联启动、允许后台活动）。\n2. 电池优化设为「不允许」。\n3. 最近任务页下拉锁定卡片。", "横幅通知")
         has("oppo", "oneplus", "realme") -> DeviceGuide("已下载的应用",
-            "1. 应用信息 → 耗电管理 → %s，同时开启「允许完全后台行为」「允许应用自启动」「允许应用关联启动」。\n2. 设置 → 电池 → 更多设置，关闭「应用速冻」。\n3. 最近任务页点右上角锁定卡片，防清理后台导致无障碍自动关闭。", "横幅通知")
+            "1. 应用信息 → 右上角 ⋮ → 开启「允许受限设置」（侧载安装必开，防 ColorOS 自动关闭无障碍）。\n" +
+                "2. 应用信息 → 耗电管理 → %s，同时开启「允许完全后台行为」「允许应用自启动」「允许应用关联启动」。\n" +
+                "3. 应用信息 → 权限管理 → 关闭「未使用时暂停应用活动」；设置 → 电池 → 关闭「应用速冻」。\n" +
+                "4. 最近任务页点卡片右上角 ⋮ →「锁定」，防一键清理后台导致无障碍自动关闭。", "横幅通知")
         has("vivo", "iqoo") -> DeviceGuide("已下载的应用",
             "1. 设置 → 应用与权限 → 权限管理 → 权限 → 自启动（及关联启动），开启 %s。\n2. 应用信息 → 电池 → 选择「允许后台高耗电」。\n3. 最近任务页下拉锁定卡片。")
         has("samsung") -> DeviceGuide("已安装的应用程序",
@@ -45,11 +49,18 @@ internal fun deviceGuide(brand: String, maker: String): DeviceGuide {
 }
 
 @Composable
-internal fun PermissionGuide(open: Boolean, diagnostics: PaymentDiagnostics? = null, dismiss: () -> Unit) {
+internal fun PermissionGuide(
+    open: Boolean,
+    diagnostics: PaymentDiagnostics? = null,
+    keepAliveEnabled: Boolean = KeepAliveDefaults.defaultKeepAliveNotification(),
+    onKeepAliveChange: ((Boolean) -> Unit)? = null,
+    dismiss: () -> Unit
+) {
     FoldLedgerRetainedOverlay(Unit.takeIf { open }) { _, shown ->
         val ctx = LocalContext.current
         val app = ctx.getString(R.string.app_name)
         val guide = deviceGuide(Build.BRAND, Build.MANUFACTURER)
+        val isColorOs = remember { KeepAliveDefaults.isColorOsDevice(Build.BRAND, Build.MANUFACTURER) }
         var status by remember { mutableStateOf(PaymentSystemStatus.read(ctx)) }
         val diagState = diagnostics?.state?.collectAsStateWithLifecycle()?.value
         val serviceConnected = diagState?.connected ?: !status.serviceMalfunctioning
@@ -62,12 +73,21 @@ internal fun PermissionGuide(open: Boolean, diagnostics: PaymentDiagnostics? = n
             lifecycle.addObserver(observer)
             onDispose { lifecycle.removeObserver(observer) }
         }
-        val info = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-        val batteryOpt = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        LaunchedEffect(diagState?.connected, diagState?.listenerConnected) {
+            status = PaymentSystemStatus.read(ctx)
+        }
+        val info = OemKeepAliveIntents.appDetails(ctx)
+        val batteryCandidates = remember(ctx, status.batteryExempt) {
+            OemKeepAliveIntents.batteryOptimizationCandidates(ctx, alreadyExempt = status.batteryExempt)
+        }
+        val autoStartCandidates = remember(ctx) { OemKeepAliveIntents.autoStartCandidates(ctx) }
         var failed by remember { mutableStateOf(false) }
         fun launch(intent: Intent, fallback: Intent? = null) {
             failed = runCatching { ctx.startActivity(intent) }.isFailure &&
                 (fallback == null || runCatching { ctx.startActivity(fallback) }.isFailure)
+        }
+        fun launchAny(candidates: List<Intent>) {
+            failed = !OemKeepAliveIntents.launchFirstAvailable(ctx, candidates)
         }
         FoldLedgerBottomSheet("自动记账权限与防掉权", subtitle = "${Build.BRAND} · Android ${Build.VERSION.RELEASE}",
             onDismiss = dismiss, open = shown, size = OverlaySize.FORM) {
@@ -91,23 +111,35 @@ internal fun PermissionGuide(open: Boolean, diagnostics: PaymentDiagnostics? = n
             if (!notificationOnlyBuild) GuideItem(
                 label = "电池优化（防掉权）",
                 statusText = if (status.batteryExempt) "已不受限制" else "未设置",
-                body = "系统省电与后台清理是无障碍频繁自动关闭的首要原因。请将 $app 设为「不优化 / 不允许 / 无限制」。",
-                action = "打开电池优化设置",
+                body = "系统省电与后台清理是无障碍频繁自动关闭的首要原因。点按下方优先拉起系统白名单弹窗，设为「允许 / 不受限制」。",
+                action = if (status.batteryExempt) "查看电池优化设置" else "一键允许忽略电池优化",
                 initial = status.authorized && !status.batteryExempt
-            ) { launch(batteryOpt, fallback = info) }
+            ) { launchAny(batteryCandidates) }
+            if (!notificationOnlyBuild && onKeepAliveChange != null) {
+                FoldLedgerSelectionRow(
+                    label = if (diagState?.keepAliveActive == true) "防掉权常驻通知 · 运行中" else "防掉权常驻通知",
+                    checked = keepAliveEnabled,
+                    onCheckedChange = onKeepAliveChange,
+                    horizontalPadding = 0.dp
+                ) { title ->
+                    Text(title, color = Colors.WarmInk, fontSize = 15.sp)
+                }
+            }
             GuideItem(
                 label = "自启动与防杀后台（${Build.BRAND}）",
-                statusText = null,
+                statusText = if (isColorOs) "ColorOS 必看" else null,
                 body = guide.startup.format(app),
                 action = "打开应用信息",
-                initial = accessibilityDisconnected
+                secondaryAction = if (autoStartCandidates.size > 1) "直达自启动管理" else null,
+                onSecondaryClick = { launchAny(autoStartCandidates) },
+                initial = accessibilityDisconnected || (isColorOs && status.authorized && !status.batteryExempt)
             ) { launch(info, fallback = Intent(Settings.ACTION_SETTINGS)) }
             GuideItem(
-                label = "通知使用权",
+                label = "通知使用权（断连双保险）",
                 statusText = if (status.listenerAuthorized) "已开启" else "未开启",
-                body = "进入「通知使用权」或「设备和应用通知」→ $listener（部分系统显示 $app）→ 允许读取通知。支付来源应用也需允许显示付款通知。",
+                body = "进入「通知使用权」或「设备和应用通知」→ $listener（部分系统显示 $app）→ 允许读取通知。即使系统清理了无障碍，通知通道仍可兜底自动记账。",
                 action = "打开通知使用权",
-                initial = notificationOnlyBuild && !status.listenerAuthorized
+                initial = (notificationOnlyBuild || isColorOs) && !status.listenerAuthorized
             ) { launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
             GuideItem(
                 label = "通知栏与悬浮提醒",
@@ -133,14 +165,25 @@ internal fun PermissionGuide(open: Boolean, diagnostics: PaymentDiagnostics? = n
 }
 
 @Composable
-private fun GuideItem(label: String, statusText: String?, body: String, action: String,
-                      initial: Boolean = false, click: () -> Unit) {
+private fun GuideItem(
+    label: String,
+    statusText: String?,
+    body: String,
+    action: String,
+    secondaryAction: String? = null,
+    onSecondaryClick: (() -> Unit)? = null,
+    initial: Boolean = false,
+    click: () -> Unit
+) {
     var expanded by rememberSaveable(label, initial) { mutableStateOf(initial) }
     BillioFormSelectRow(label, statusText ?: if (expanded) "收起" else "查看",
         { expanded = !expanded })
     if (expanded) {
         Text(body, Modifier.fillMaxWidth().padding(horizontal = 4.dp), color = Colors.WarmSecondaryInk,
             fontSize = 14.sp, lineHeight = 21.sp)
+        if (secondaryAction != null && onSecondaryClick != null) {
+            FoldLedgerSecondaryButton(secondaryAction, onSecondaryClick, Modifier.fillMaxWidth())
+        }
         FoldLedgerSecondaryButton(action, click, Modifier.fillMaxWidth())
     }
 }

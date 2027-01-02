@@ -331,6 +331,7 @@ class PaymentNoticeListener : NotificationListenerService() {
                         diagnostics.log(trace, PaymentStep.ACTION, silentTag)
                         diagnostics.journalNotice("支付通知 · $silentTag")
                         PaymentAccessibilityService.postSavedNotification(this, receipt)
+                        maybeAlertAccessibilityDisconnected(source)
                         return
                     }
                     diagnostics.log(trace, PaymentStep.ACTION, "需核对交易、金额或分类，转备用通知")
@@ -340,11 +341,27 @@ class PaymentNoticeListener : NotificationListenerService() {
             diagnostics.log(trace, PaymentStep.QUEUE, "待确认账单已保存，等待无障碍弹窗")
             val status = PaymentAccessibilityService.postPendingNotification(this)
             diagnostics.journalNotice("支付通知 · 待确认已保存；备用通知：${status ?: "已提交"}")
+            maybeAlertAccessibilityDisconnected(source)
         } catch (error: RuntimeException) {
             diagnostics.journalNotice("通知入队或保存失败 · 检查待确认账单")
             PaymentAccessibilityService.postPendingNotification(this)
             diagnostics.error(trace, "无障碍服务断开时处理支付通知", error)
         }
+    }
+
+    private fun maybeAlertAccessibilityDisconnected(source: PaymentSource) {
+        if (diagnostics.connectedService != null) return
+        if (source !in setOf(PaymentSource.WECHAT, PaymentSource.ALIPAY, PaymentSource.MERCHANT_APP)) return
+        if (com.foldledger.app.BuildConfig.BUILD_TYPE in setOf("uxPreview", "r2Probe")) return
+        val system = PaymentSystemStatus.read(this)
+        // 仅当系统开关仍开着但服务断连（故障态），或本轮曾正常连接无障碍且尚未消费掉线提醒时才提示，
+        // 绝不持续骚扰手动关闭无障碍改用纯通知的用户。
+        if (!system.settingEnabled && !KeepAliveNotifications.isDisconnectAlertArmed(this)) return
+        KeepAliveNotifications.maybeNotifyDisconnected(
+            this,
+            "本次消费已通过通知兜底记录，但无障碍服务已断开",
+            consumeArm = !system.settingEnabled
+        )
     }
 
     companion object {

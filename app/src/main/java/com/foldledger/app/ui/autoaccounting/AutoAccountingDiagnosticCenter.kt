@@ -306,6 +306,7 @@ private fun DiagnosticServiceStatus(
             if (!notificationOnlyBuild) {
                 StatusRow("无障碍权限", if (system.authorized) "已授权" else "未授权")
                 StatusRow("服务连接", if (state.connected) "已连接" else "未连接")
+                StatusRow("常驻守护", if (state.keepAliveActive) "运行中" else "未启动")
                 StatusRow("最近连接", PaymentDiagnostics.formatTime(state.lastConnection))
                 StatusRow("最近支付事件", PaymentDiagnostics.formatTime(state.lastEvent))
                 StatusRow("无障碍弹窗", if (state.connected && !system.deviceLocked) "可测试" else "不可用")

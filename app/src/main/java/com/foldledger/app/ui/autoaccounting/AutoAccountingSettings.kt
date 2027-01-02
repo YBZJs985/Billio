@@ -100,8 +100,16 @@ internal fun AutoAccountingSettings(
     onFeedbackReportChange: (String?) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val keepAliveDefault = remember { KeepAliveDefaults.defaultKeepAliveNotification() }
+    val keepAliveEnabled by preferences.keepAliveNotificationEnabled.collectAsStateWithLifecycle(keepAliveDefault)
     var guideOpen by rememberSaveable { mutableStateOf(false) }
-    PermissionGuide(guideOpen, diagnostics) { guideOpen = false }
+    PermissionGuide(
+        open = guideOpen,
+        diagnostics = diagnostics,
+        keepAliveEnabled = keepAliveEnabled,
+        onKeepAliveChange = { enabled -> scope.launch { preferences.setKeepAliveNotificationEnabled(enabled) } }
+    ) { guideOpen = false }
     val noticeOnly = notificationOnlyBuild
     var systemStatus by remember(context) { mutableStateOf(PaymentSystemStatus.read(context)) }
     val authorized = if (noticeOnly) systemStatus.listenerAuthorized else systemStatus.authorized
@@ -132,7 +140,6 @@ internal fun AutoAccountingSettings(
     LaunchedEffect(diagnosticState.connected, diagnosticState.listenerConnected) {
         systemStatus = PaymentSystemStatus.read(context)
     }
-    val scope = rememberCoroutineScope()
 
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -163,14 +170,22 @@ internal fun AutoAccountingSettings(
                 scope.launch { preferences.setPaymentPopupStyle(chosen) }
             }
             PaymentPreviews(spec, diagnostics)
-    PaymentSourcesCard(master, sources) { source, enabled ->
-        scope.launch { preferences.setPaymentSource(source, enabled) }
-    }
-    if (!noticeOnly) PaymentOcrFallbackCard(master, ocrFallbackEnabled) { enabled ->
-        scope.launch { preferences.setOcrFallbackEnabled(enabled) }
-    }
-    PaymentSettingsTools(authorized && !noticeOnly, openPermission, { onDiagnosticChange(true) },
-                diagnosticState.listenerConnected)
+            PaymentSourcesCard(master, sources) { source, enabled ->
+                scope.launch { preferences.setPaymentSource(source, enabled) }
+            }
+            if (!noticeOnly) PaymentOcrFallbackCard(master, ocrFallbackEnabled) { enabled ->
+                scope.launch { preferences.setOcrFallbackEnabled(enabled) }
+            }
+            PaymentSettingsTools(
+                authorized = authorized && !noticeOnly,
+                master = master,
+                keepAliveEnabled = keepAliveEnabled,
+                keepAliveActive = diagnosticState.keepAliveActive,
+                onKeepAliveChange = { enabled -> scope.launch { preferences.setKeepAliveNotificationEnabled(enabled) } },
+                onOpenPermission = openPermission,
+                onOpenDiagnostics = { onDiagnosticChange(true) },
+                listenerConnected = diagnosticState.listenerConnected
+            )
         }
     }
     AutoAccountingDiagnosticCenter(
@@ -236,6 +251,7 @@ private fun PaymentRecognitionCard(
             },
             secondary = true
         )
+        val needsBatteryGuide = !noticeOnly && master && authorized && connected && !batteryExempt
         FoldLedgerDisclosure(needsPermission || disconnected) {
             FoldLedgerPrimaryButton(
                 when {
@@ -244,6 +260,13 @@ private fun PaymentRecognitionCard(
                     else -> "前往授权"
                 },
                 onRequestPermission, Modifier.fillMaxWidth()
+            )
+        }
+        FoldLedgerDisclosure(needsBatteryGuide) {
+            com.foldledger.app.ui.components.FoldLedgerSecondaryButton(
+                "去关闭电池优化与防掉权",
+                onRequestPermission,
+                Modifier.fillMaxWidth()
             )
         }
     }
@@ -413,6 +436,10 @@ private fun PaymentOcrFallbackCard(
 @Composable
 private fun PaymentSettingsTools(
     authorized: Boolean,
+    master: Boolean,
+    keepAliveEnabled: Boolean,
+    keepAliveActive: Boolean,
+    onKeepAliveChange: (Boolean) -> Unit,
     onOpenPermission: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     listenerConnected: Boolean
@@ -422,6 +449,24 @@ private fun PaymentSettingsTools(
     var failed by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     SettingsCard {
+        if (!notificationOnlyBuild) {
+            FoldLedgerSelectionRow(
+                label = if (keepAliveActive) "防掉权常驻通知 · 运行中" else "防掉权常驻通知",
+                checked = keepAliveEnabled,
+                onCheckedChange = onKeepAliveChange,
+                enabled = master,
+                horizontalPadding = 0.dp
+            ) { title ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BillioFeatureIcon(glyph = BillioFeatureGlyph.PERMISSION_SHIELD, size = 24.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Colors.WarmInk)
+                        FoldLedgerBody("低打扰前台守护，减少 OPPO / ColorOS 等清理后台导致掉权。", secondary = true)
+                    }
+                }
+            }
+            PaymentSettingsDivider(Modifier.padding(start = 38.dp))
+        }
         PaymentSettingsLink("自动记账诊断", BillioFeatureGlyph.DIAGNOSTIC_SCAN, onOpenDiagnostics)
         PaymentSettingsDivider(Modifier.padding(start = 38.dp))
         FoldLedgerSelectionRow(

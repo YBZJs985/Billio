@@ -65,6 +65,7 @@ internal data class DiagnosticEntry(
 internal data class PaymentDiagnosticState(
     val connected: Boolean = false,
     val listenerConnected: Boolean = false,
+    val keepAliveActive: Boolean = false,
     val lastConnection: Long = 0,
     val lastEvent: Long = 0,
     val consent: Boolean = false, val session: Long = 0,
@@ -195,10 +196,15 @@ internal class PaymentDiagnostics(context: Context, sources: Flow<Set<PaymentSou
         persist()
     }
 
+    fun keepAliveChanged(active: Boolean) {
+        if (mutable.value.keepAliveActive == active) return
+        mutable.value = mutable.value.copy(keepAliveActive = active)
+    }
+
     fun serviceDisconnected(service: PaymentAccessibilityService, reason: String) {
         if (connectedService !== service) return
         connectedService = null
-        mutable.value = mutable.value.copy(connected = false)
+        mutable.value = mutable.value.copy(connected = false, keepAliveActive = false)
         log(DiagnosticTrace(DiagnosticOrigin.SERVICE), PaymentStep.SERVICE, reason)
         persist()
     }
@@ -322,7 +328,7 @@ internal class PaymentDiagnostics(context: Context, sources: Flow<Set<PaymentSou
             appendLine("设备 ${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) / build ${Build.DISPLAY}")
             appendLine("Billio 窗口 ${layoutSummary(spec)}")
             appendLine("支付识别=$enabled；支付应用=${sources.joinToString { it.label }.ifEmpty { "无" }}")
-            appendLine("无障碍已授权=${system.authorized}；实际连接=${status.connected}；最近连接=${formatTime(status.lastConnection)}")
+            appendLine("无障碍已授权=${system.authorized}；系统开关=${system.settingEnabled}；故障态=${system.serviceMalfunctioning}；实际连接=${status.connected}；常驻守护通知=${status.keepAliveActive}；最近连接=${formatTime(status.lastConnection)}")
             appendLine("最近支付应用事件=${formatTime(lastEvent)}；详细记录进行中=$recording")
             appendLine("弹窗通道 TYPE_ACCESSIBILITY_OVERLAY；系统悬浮窗授权=${system.appOverlayGranted}（此通道不使用）")
             appendLine("支付通知使用权=${system.listenerAuthorized}；支付通知实际连接=${status.listenerConnected}")

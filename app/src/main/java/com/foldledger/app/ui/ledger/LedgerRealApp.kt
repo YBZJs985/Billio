@@ -215,6 +215,8 @@ fun LedgerRealApp(
     onWidgetHandled: () -> Unit = {},
     paymentTarget: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false),
     onPaymentTargetHandled: () -> Unit = {},
+    paymentSettingsTarget: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false),
+    onPaymentSettingsTargetHandled: () -> Unit = {},
     editTransactionTarget: StateFlow<Long?> = kotlinx.coroutines.flow.MutableStateFlow(null),
     onEditTransactionTargetHandled: () -> Unit = {},
     scheduledTarget: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false),
@@ -290,6 +292,7 @@ fun LedgerRealApp(
     val targetSubscription by subscriptionTarget.collectAsStateWithLifecycle()
     val targetMoneyFlow by moneyFlowTarget.collectAsStateWithLifecycle()
     val requestPaymentInbox by paymentTarget.collectAsStateWithLifecycle()
+    val requestPaymentSettings by paymentSettingsTarget.collectAsStateWithLifecycle()
     val requestEditTransaction by editTransactionTarget.collectAsStateWithLifecycle()
     val requestScheduled by scheduledTarget.collectAsStateWithLifecycle()
     val pendingPayments by appContainer.autoAccounting.queue.collectAsStateWithLifecycle(emptyList())
@@ -342,6 +345,14 @@ fun LedgerRealApp(
         if (requestPaymentInbox) {
             paymentInbox = true
             onPaymentTargetHandled()
+        }
+    }
+    LaunchedEffect(requestPaymentSettings) {
+        if (requestPaymentSettings) {
+            paymentInbox = false
+            ledgerViewModel.selectTab(2)
+            requestedSettingsSection = SettingsSection.AUTO_ACCOUNTING
+            onPaymentSettingsTargetHandled()
         }
     }
     LaunchedEffect(requestEditTransaction) {

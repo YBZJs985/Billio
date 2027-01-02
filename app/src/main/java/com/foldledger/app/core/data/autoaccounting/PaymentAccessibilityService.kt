@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -22,6 +23,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.asAndroidBitmap
 import com.foldledger.app.core.designsystem.CategoryIconAssetLoader
@@ -94,6 +96,8 @@ open class PaymentAccessibilityService : AccessibilityService() {
     private var ocrJob: Job? = null
     private var ocrVisit: ReceiptVisit? = null
     private var ocrTried: ReceiptVisit? = null
+    private var keepAliveForeground = false
+    private val merchantThrottler = MerchantScanThrottler()
     /** 最近一次由付款页面（而非通知）识别出的结果，用于让通知退居佐证。 */
     private data class ScreenReceipt(
         val at: Long,
@@ -114,6 +118,7 @@ open class PaymentAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        KeepAliveNotifications.onAccessibilityConnected(this)
         diagnostics.serviceConnected(this)
         if (!diagnostics.state.value.listenerConnected) {
             PaymentNoticeListener.requestRebindIfAuthorized(this)
@@ -130,25 +135,30 @@ open class PaymentAccessibilityService : AccessibilityService() {
                 combine(
                     container.preferencesRepository.enabledPaymentSources,
                     container.preferencesRepository.autoAccountingMode,
-                    container.preferencesRepository.ocrFallbackEnabled
-                ) { options, selectedMode, ocr -> Triple(options, selectedMode, ocr) }.collect { (options, selectedMode, ocr) ->
+                    container.preferencesRepository.ocrFallbackEnabled,
+                    container.preferencesRepository.keepAliveNotificationEnabled
+                ) { options, selectedMode, ocr, keepAlive ->
+                    ServicePrefsSnapshot(options, selectedMode, ocr, keepAlive)
+                }.collect { (options, selectedMode, ocr, keepAlive) ->
                     ocrAllowed = ocr
                     if (!ocr) cancelOcr()
                     if (selectedMode == AutoAccountingMode.SILENT && lastMode != AutoAccountingMode.SILENT && overlay.showing) {
                         overlay.abort("切换到完全无感")
                     }
                     lastMode = selectedMode
+                    val packages = buildList {
+                        if (PaymentSource.WECHAT in options) add(PaymentSource.WECHAT.packageName)
+                        if (PaymentSource.ALIPAY in options) add(PaymentSource.ALIPAY.packageName)
+                        if (PaymentSource.MERCHANT_APP in options) addAll(MerchantReceipts.listeningPackages)
+                    }
+                    // 仅当实际启用了需要无障碍监听的支付来源（微信/支付宝/商户 App）时启动常驻守护通知。
+                    syncKeepAliveForeground(packages.isNotEmpty() && keepAlive)
                     if (options != enabled) {
                         diagnostics.log(null, PaymentStep.SERVICE, "已载入支付应用开关：${options.joinToString { it.label }.ifEmpty { "无" }}")
                         if (enabled?.any { it !in options } == true) reset()
                         if (liveOverlay?.window?.source?.let { it !in options } == true) overlay.abort("支付应用开关已关闭")
                         val firstConnection = enabled == null
                         enabled = options
-                        val packages = buildList {
-                            if (PaymentSource.WECHAT in options) add(PaymentSource.WECHAT.packageName)
-                            if (PaymentSource.ALIPAY in options) add(PaymentSource.ALIPAY.packageName)
-                            if (PaymentSource.MERCHANT_APP in options) addAll(MerchantReceipts.listeningPackages)
-                        }
                         runCatching {
                             serviceInfo?.let { info ->
                                 if (packages.isEmpty()) {
@@ -157,9 +167,9 @@ open class PaymentAccessibilityService : AccessibilityService() {
                                     info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                                 } else {
                                     info.packageNames = packages.toTypedArray()
+                                    // 不订阅全系统广播的 TYPE_WINDOWS_CHANGED，消除 ColorOS 流体云/输入法/切后台高频唤醒。
                                     info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
-                                        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
-                                        AccessibilityEvent.TYPE_WINDOWS_CHANGED
+                                        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                                 }
                                 info.notificationTimeout = 120L
                                 serviceInfo = info
@@ -175,10 +185,49 @@ open class PaymentAccessibilityService : AccessibilityService() {
                 throw cancelled
             } catch (error: Exception) {
                 enabled = emptySet()
+                syncKeepAliveForeground(false)
                 reset()
                 overlay.abort("读取支付设置失败")
                 diagnostics.error(null, "订阅支付识别开关", error)
             }
+        }
+    }
+
+    private data class ServicePrefsSnapshot(
+        val options: Set<PaymentSource>,
+        val mode: AutoAccountingMode,
+        val ocr: Boolean,
+        val keepAlive: Boolean
+    )
+
+    /**
+     * 正式/调试变体的子类 SelectToSpeakService 已在 main/AndroidManifest.xml 声明
+     * foregroundServiceType="specialUse" 与 PROPERTY_SPECIAL_USE_FGS_SUBTYPE；
+     * 仅 uiLab 变体通过 tools:node="remove" 移除了该服务。
+     */
+    @SuppressLint("ForegroundServiceType")
+    private fun syncKeepAliveForeground(active: Boolean) {
+        if (active == keepAliveForeground) return
+        if (active) {
+            try {
+                val notification = KeepAliveNotifications.buildKeepAliveNotification(this)
+                val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                } else 0
+                ServiceCompat.startForeground(this, KeepAliveNotifications.KEEP_ALIVE_NOTIFICATION_ID, notification, fgsType)
+                keepAliveForeground = true
+                diagnostics.keepAliveChanged(true)
+                diagnostics.log(DiagnosticTrace(DiagnosticOrigin.SERVICE), PaymentStep.SERVICE, "已启动防掉权常驻守护通知")
+            } catch (error: Throwable) {
+                keepAliveForeground = false
+                diagnostics.keepAliveChanged(false)
+                diagnostics.log(DiagnosticTrace(DiagnosticOrigin.SERVICE), PaymentStep.SERVICE,
+                    "常驻守护通知未启动（${error.javaClass.simpleName}），继续以常规无障碍运行")
+            }
+        } else {
+            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+            keepAliveForeground = false
+            diagnostics.keepAliveChanged(false)
         }
     }
 
@@ -193,8 +242,6 @@ open class PaymentAccessibilityService : AccessibilityService() {
     private var merchantWindow: Pair<String, Int>? = null
     private var merchantVisit = ""
     private var merchantAttempt = 0L
-    private var lastMerchantPackage = ""
-    private var lastMerchantRead = 0L
     private val orderPage = Regex("orderconfirm|confirmorder|checkout|cashier|submitorder|orderpay", RegexOption.IGNORE_CASE)
     private val resultPage = Regex("(pay|trade|cashier|refund).*(result|success|fail|cancel|complete)|refundresult", RegexOption.IGNORE_CASE)
     private fun inspectMerchant(event: AccessibilityEvent, pkg: String) {
@@ -203,9 +250,6 @@ open class PaymentAccessibilityService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         val state = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         if (!state && event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
-        if (now - lastMerchantRead < MERCHANT_SCAN_GAP_MS && !state && lastMerchantPackage == pkg) return
-        lastMerchantRead = now
-        lastMerchantPackage = pkg
         val platform = MerchantReceipts.platform(pkg) ?: return
         val capture = diagnostics.capture
         val recording = capture.accepts(platform)
@@ -213,7 +257,19 @@ open class PaymentAccessibilityService : AccessibilityService() {
         val diagnosticOnly = liveOverlay != null && !liveOverlayMissingMerchant
         if (diagnosticOnly && !recording) return
         val page = event.className?.toString().orEmpty()
-        if (page.contains("chat",true) || page.contains("conversation",true)) return
+        if (page.contains("chat", true) || page.contains("conversation", true)) return
+        val scanDecision = merchantThrottler.evaluate(
+            pkg = pkg,
+            windowId = event.windowId,
+            isWindowState = state,
+            className = if (state) page else "",
+            eventTexts = event.text,
+            nowMs = now,
+            recording = recording,
+            overlayMissingMerchant = liveOverlayMissingMerchant,
+            contentDescription = event.contentDescription
+        )
+        if (scanDecision != MerchantScanThrottler.Decision.SCAN) return
         val hint = recording && (state && resultPage.containsMatchIn(page.substringAfterLast('.')) ||
             event.text.any { it.length <= 64 && PaymentSnapshot.result.matches(it.toString().trim()) })
         val order = recording && state && orderPage.containsMatchIn(page.substringAfterLast('.'))
@@ -233,6 +289,7 @@ open class PaymentAccessibilityService : AccessibilityService() {
             val success = PaymentNodeAdapter.hasMerchantPageAnchor(root, platform in ShoppingReceipt.packages, source)
             val suspected = hint || (recording && state && !order && !success &&
                 !page.contains("chat",true) && PaymentNodeAdapter.hasDiagnosticOutcome(root,pkg))
+            merchantThrottler.recordScanResult(success || suspected, state)
             if (order && !success) {
                 val frame = PaymentSnapshot.collect(root,pkg)
                 capture.event("ORDER_TREE",platform,reason=frame.reason,window=event.windowId,nodes=frame.nodes,limited=frame.limited)
@@ -306,13 +363,20 @@ open class PaymentAccessibilityService : AccessibilityService() {
             inspectMerchant(event, pkg)
             return
         }
+        // 离开商户 App（例如跳去微信/支付宝付款）时立即重置商户窗口节流，确保付完款返回原窗口能马上扫描。
+        merchantThrottler.reset()
         val source = PaymentSource.fromPackage(pkg) ?: return
         val windowState = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         if (!windowState && event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
-        val window = PaymentWindow(source, event.windowId)
         val now = SystemClock.elapsedRealtime()
         val recording = diagnostics.capture.accepts(pkg) && !event.isPassword
         val feedbackRecording = diagnostics.isFeedbackRecordingFor(pkg) && !event.isPassword
+        // 非支付窗口的内容滚动/聊天打字零 IPC 极速早退（无活跃会话时 VIEW 永不触发 feedbackRecording 日志）。
+        if (!windowState && !gate.hasLiveSession(now) && liveOverlay == null &&
+            cachedCheckoutMerchant == null && !recording) {
+            return
+        }
+        val window = PaymentWindow(source, event.windowId)
         val className = event.className?.toString().orEmpty()
         val route = PaymentNodeAdapter.classify(source, windowState, className)
         val options = enabled
@@ -1334,8 +1398,11 @@ open class PaymentAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun screenAvailable(): Boolean = !getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
-        getSystemService(PowerManager::class.java).isInteractive
+    private fun screenAvailable(): Boolean {
+        val keyguard = getSystemService(KeyguardManager::class.java) ?: return false
+        val power = getSystemService(PowerManager::class.java) ?: return false
+        return !keyguard.isKeyguardLocked && power.isInteractive
+    }
 
     override fun onInterrupt() {
         reset()
@@ -1352,7 +1419,21 @@ open class PaymentAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        val hadAccessibilitySources = enabled.orEmpty().any {
+            it in setOf(PaymentSource.WECHAT, PaymentSource.ALIPAY, PaymentSource.MERCHANT_APP)
+        }
+        val interactive = screenAvailable()
         disconnect("系统已解绑无障碍服务")
+        if (hadAccessibilitySources) {
+            val system = PaymentSystemStatus.read(this)
+            if (system.settingEnabled || !interactive) {
+                // 系统开关仍开着却被解绑，或息屏/锁屏期间被系统回收，均属于异常掉线，发送单次提醒。
+                KeepAliveNotifications.maybeNotifyDisconnected(this, "系统已断开无障碍服务", consumeArm = true)
+            } else {
+                // 亮屏时开关变为关闭大概率是用户手动关闭，撤防以免后续改用纯通知时反复打扰。
+                KeepAliveNotifications.disarmDisconnectAlert(this)
+            }
+        }
         return super.onUnbind(intent)
     }
 
@@ -1369,6 +1450,7 @@ open class PaymentAccessibilityService : AccessibilityService() {
     private fun disconnect(reason: String) {
         settingsWatch?.cancel()
         displayWatch?.cancel()
+        syncKeepAliveForeground(false)
         enabled = null
         reset()
         ocrFallbackInstance?.let { runCatching { it.close() } }
@@ -1381,6 +1463,8 @@ open class PaymentAccessibilityService : AccessibilityService() {
         stopInspection()
         cancelOcr()
         rescan.clear()
+        merchantThrottler.reset()
+        merchantWindow = null
         incompleteVisit = null
         cachedCheckoutMerchant = null
         liveOverlayMissingMerchant = false
@@ -1408,7 +1492,6 @@ open class PaymentAccessibilityService : AccessibilityService() {
     companion object {
         private const val SCAN_GAP_MS = 120L
         private const val CONTAINER_SCAN_GAP_MS = 320L
-        private const val MERCHANT_SCAN_GAP_MS = 750L
         private const val CHECKOUT_CACHE_TTL_MS = 90_000L
         private const val NOTICE_PAGE_GRACE_MS = 650L
         private const val NOTICE_FOREGROUND_GRACE_MS = 450L
@@ -1421,6 +1504,7 @@ open class PaymentAccessibilityService : AccessibilityService() {
             PaymentRoute.TRANSFER, PaymentRoute.RED_PACKET, PaymentRoute.PAY_CODE, PaymentRoute.APP_ENTRY,
             PaymentRoute.WECHAT_CONTAINER, PaymentRoute.WECHAT_WALLET, PaymentRoute.ALIPAY_MSP)
         internal const val OPEN_QUEUE = "com.foldledger.app.action.OPEN_AUTO_PAYMENTS"
+        internal const val OPEN_SETTINGS = "com.foldledger.app.action.OPEN_AUTO_ACCOUNTING_SETTINGS"
         internal const val OPEN_EDIT_TRANSACTION = "com.foldledger.app.action.OPEN_EDIT_TRANSACTION"
         internal const val EDIT_TRANSACTION_ID = "com.foldledger.app.extra.EDIT_TRANSACTION_ID"
         internal const val NOTICE_CHANNEL = "auto_accounting_receipts"

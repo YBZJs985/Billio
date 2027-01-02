@@ -72,6 +72,7 @@ class PreferencesRepository(private val context: Context) : UserPreferencesStore
         val AUTO_ACCOUNTING_MODE = stringPreferencesKey("auto_accounting_mode")
         val AUTO_ACCOUNTING_POPUP_STYLE = stringPreferencesKey("auto_accounting_popup_style")
         val AUTO_ACCOUNTING_OCR_FALLBACK = booleanPreferencesKey("auto_accounting_ocr_fallback")
+        val AUTO_ACCOUNTING_KEEP_ALIVE_NOTIFICATION = booleanPreferencesKey("auto_accounting_keep_alive_notification")
         val NAV_RAIL_SIDE = stringPreferencesKey("nav_rail_side")
         val LIVING_COST_INCLUDE_ONE_OFF = booleanPreferencesKey("living_cost_include_one_off")
         val ACTIVE_LEDGER_ID = longPreferencesKey("active_ledger_book_id")
@@ -188,6 +189,16 @@ class PreferencesRepository(private val context: Context) : UserPreferencesStore
 
     suspend fun setOcrFallbackEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { prefs -> prefs[Keys.AUTO_ACCOUNTING_OCR_FALLBACK] = enabled }
+    }
+
+    /** 防掉权常驻保活通知：OPPO/一加/真我/荣耀等激进杀后台机型默认开启，用户可随时切换。 */
+    val keepAliveNotificationEnabled: Flow<Boolean> = safeDataFlow.map { prefs ->
+        prefs[Keys.AUTO_ACCOUNTING_KEEP_ALIVE_NOTIFICATION]
+            ?: com.foldledger.app.core.data.autoaccounting.KeepAliveDefaults.defaultKeepAliveNotification()
+    }.distinctUntilChanged()
+
+    suspend fun setKeepAliveNotificationEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs -> prefs[Keys.AUTO_ACCOUNTING_KEEP_ALIVE_NOTIFICATION] = enabled }
     }
 
     val paymentPopupStyle: Flow<PaymentPopupStyle> = safeDataFlow.map { prefs ->

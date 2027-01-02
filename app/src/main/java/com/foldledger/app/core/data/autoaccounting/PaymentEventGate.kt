@@ -392,6 +392,10 @@ internal class PaymentEventGate {
         entry?.takeIf { now - it.at in 0..it.lifetime }?.window?.source
             ?: missed?.takeIf { now - it.resultAt in 0..90_000L }?.let { PaymentSource.WECHAT }
 
+    /** O(1) 只读快判：当前是否存在未过期的支付入口、结果窗口或待回看转账。 */
+    fun hasLiveSession(now: Long): Boolean =
+        active != null || trackedSource(now) != null
+
     fun reset() {
         missed = null
         entry = null

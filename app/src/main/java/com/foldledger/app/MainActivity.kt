@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private var dailyReportAt by mutableStateOf<java.time.ZonedDateTime?>(null)
     private val widgetEntry = MutableStateFlow<Pair<String, Long>?>(null)
     private val paymentTarget = MutableStateFlow(false)
+    private val paymentSettingsTarget = MutableStateFlow(false)
     private val editTransactionTarget = MutableStateFlow<Long?>(null)
     private val scheduledTarget = MutableStateFlow(false)
     private val subscriptionTarget = MutableStateFlow<String?>(null)
@@ -89,6 +90,8 @@ class MainActivity : ComponentActivity() {
                         onWidgetHandled = { widgetEntry.value = null },
                         paymentTarget = paymentTarget,
                         onPaymentTargetHandled = { paymentTarget.value = false },
+                        paymentSettingsTarget = paymentSettingsTarget,
+                        onPaymentSettingsTargetHandled = { paymentSettingsTarget.value = false },
                         editTransactionTarget = editTransactionTarget,
                         onEditTransactionTargetHandled = { editTransactionTarget.value = null },
                         scheduledTarget = scheduledTarget,
@@ -133,6 +136,9 @@ class MainActivity : ComponentActivity() {
         container.scheduledScheduler.reschedule()
         container.moneyFlowReminders.reschedule()
         container.dailyExpense.reschedule()
+        if (!container.paymentDiagnostics.state.value.listenerConnected) {
+            com.foldledger.app.core.data.autoaccounting.PaymentNoticeListener.requestRebindIfAuthorized(this)
+        }
     }
 
     /**
@@ -190,6 +196,7 @@ class MainActivity : ComponentActivity() {
             dailyReportAt = parseReportTime(intent.getStringExtra(DailyExpenseScheduler.REPORT_TIME))
         }
         if (intent?.action == PaymentAccessibilityService.OPEN_QUEUE) paymentTarget.value = true
+        if (intent?.action == PaymentAccessibilityService.OPEN_SETTINGS) paymentSettingsTarget.value = true
         if (intent?.action == PaymentAccessibilityService.OPEN_EDIT_TRANSACTION) {
             editTransactionTarget.value = intent.getLongExtra(
                 PaymentAccessibilityService.EDIT_TRANSACTION_ID, 0L
